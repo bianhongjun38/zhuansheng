@@ -285,33 +285,105 @@ jobs:
           emulator="$sdk/emulator/emulator"
           manager="$(command -v avdmanager || true)"
           manager="${manager:-$sdk/cmdline-tools/latest/bin/avdmanager}"
-          printf 'no\n' | "$manager" create avd --force --name tower-feel-ci \
-            --package 'system-images;android-34;google_apis;x86_64'
-          "$emulator" -avd tower-feel-ci -port 5554 -no-window -noaudio -no-boot-anim \
-            -no-snapshot -wipe-data -accel on -gpu swiftshader_indirect \
-            -camera-back none -camera-front none -memory 2048 -cores 2 \
-            > "$RUNNER_TEMP/tower-emulator-private.log" 2>&1 &
-          pid=$!
+          log="$RUNNER_TEMP/tower-emulator-private.log"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tower-feel-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          pid=""
+          phase=avd-create
+
           cleanup() {
-            timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
-            kill "$pid" >/dev/null 2>&1 || true
-            wait "$pid" >/dev/null 2>&1 || true
+            rc=$?
+            trap - EXIT
+            set +e
+            if [ "$rc" -ne 0 ] && [ "$phase" != ui-script ]; then
+              printf 'infra_phase=%s\n' "$phase" >> "$GITHUB_OUTPUT"
+              echo "::error::Hosted Android infrastructure failed during $phase (exit $rc)"
+              if [ -f "$log" ]; then
+                # Only bounded, filtered infrastructure diagnostics enter the job log.
+                # The complete emulator stream is not uploaded as an artifact.
+                python3 - "$log" <<'BOOTLOG'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          with p.open("rb") as f:
+              f.seek(max(0, p.stat().st_size - 65536))
+              lines = f.read().decode("utf-8", errors="replace").splitlines()
+          relevant = [line for line in lines if re.search(
+              r"error|panic|fatal|warn|invalid|space|gpu|vulkan|kvm|qemu|render|accel|boot|disk",
+              line, re.I)]
+          for line in (relevant or lines)[-30:]:
+              line = re.sub(r"(?i)(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+",
+                            "[redacted]", line)
+              line = re.sub(r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]\S+", "[path redacted]", line)
+              print("emulator:", line[:400])
+          BOOTLOG
+              fi
+              "$adb" devices || true
+            fi
+            if [ -n "$pid" ]; then
+              timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+              kill "$pid" >/dev/null 2>&1 || true
+              wait "$pid" >/dev/null 2>&1 || true
+            fi
+            exit "$rc"
           }
           trap cleanup EXIT
+          "$emulator" -version
+          df -Ph "$ANDROID_AVD_HOME"
+          available_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR == 2 {print $4}')"
+          test "$available_kib" -ge 4194304 || { echo "::error::Insufficient free space for a fresh emulator"; exit 2; }
 
-          timeout 300s "$adb" -s "$serial" wait-for-device
+          printf 'no\n' | "$manager" create avd --force --name tower-feel-ci \
+            --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
+          config="$ANDROID_AVD_HOME/tower-feel-ci.avd/config.ini"
+          test -f "$config"
+          # Set hardware sizing through the AVD config, not ambiguous emulator
+          # CLI flags. Three GiB guest data space is adequate for this APK smoke.
+          python3 - "$config" <<'AVDCONFIG'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          keys = {"hw.cpu.ncore": "2", "hw.ramSize": "2048",
+                  "disk.dataPartition.size": "3072M"}
+          lines = [line for line in p.read_text(encoding="utf-8").splitlines()
+                   if line.partition("=")[0].strip() not in keys]
+          lines.extend(f"{key}={value}" for key, value in keys.items())
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          AVDCONFIG
+
+          phase=adb-server
+          timeout 20s "$adb" start-server
+          "$adb" devices
+
+          phase=emulator-launch
+          # Android's current emulator documentation deprecates
+          # swiftshader_indirect; the supported software mode selects an
+          # appropriate host-independent renderer while KVM accelerates the CPU.
+          "$emulator" -avd tower-feel-ci -port 5554 -no-window -noaudio -no-boot-anim \
+            -no-snapshot -accel on -gpu software -camera-back none -camera-front none \
+            > "$log" 2>&1 &
+          pid=$!
+          phase=boot
+          deadline=$((SECONDS + 360))
           booted=0
-          for _ in $(seq 1 90); do
+          count=0
+          while (( SECONDS < deadline )); do
             if ! kill -0 "$pid" 2>/dev/null; then
-              echo "::error::Emulator stopped before boot; UI not verified"
+              echo "::error::Emulator process exited before boot"
               exit 2
             fi
-            boot="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-            if [ "$boot" = 1 ]; then booted=1; break; fi
+            adb_state="$(timeout 8s "$adb" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+            if [ "$adb_state" = device ]; then
+              boot="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$boot" = 1 ]; then booted=1; break; fi
+            fi
+            if (( count % 10 == 0 )); then
+              printf 'Emulator boot wait: ADB state %s, %ss remaining\n' "${adb_state:-not-registered}" "$((deadline - SECONDS))"
+            fi
+            count=$((count + 1))
             sleep 3
           done
           test "$booted" -eq 1 || { echo "::error::Emulator boot timed out; UI not verified"; exit 2; }
-
+          echo "Fresh Android 34 emulator boot completed."
+          phase=offline
           "$adb" -s "$serial" shell input keyevent 82
           "$adb" -s "$serial" shell settings put system accelerometer_rotation 0
           "$adb" -s "$serial" shell settings put system user_rotation 0
@@ -332,6 +404,7 @@ jobs:
             sleep 2
           done
           test "$offline" -eq 1 || { echo "::error::Offline guest condition unverified; app will not be launched"; exit 2; }
+          phase=install
           "$adb" -s "$serial" install "$VERIFIED_APK"
           package_path="$("$adb" -s "$serial" shell pm path com.zsb.plan.preview)"
           [[ "$package_path" == package:* ]]
@@ -339,6 +412,7 @@ jobs:
 
           # This script drives only that fresh preview's game UI. Exit 1 indicates
           # an assertion failure, 2 an unavailable environment, 0 the tested path passed.
+          phase=ui-script
           set +e
           python3 test/game/tower_preview_smoke.py --serial "$serial" --out "$out"
           rc=$?
@@ -355,6 +429,7 @@ jobs:
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           SMOKE_EXIT: ${{ steps.smoke.outputs.script_exit }}
           APK_SHA256: ${{ steps.artifact_check.outputs.sha256 }}
+          INFRA_PHASE: ${{ steps.smoke.outputs.infra_phase }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/tower-feel-ui-evidence"
@@ -369,6 +444,7 @@ jobs:
               "provision_emulator": os.environ.get("PROVISION_OUTCOME"),
               "smoke_step": os.environ.get("SMOKE_OUTCOME"),
               "smoke_script_exit": os.environ.get("SMOKE_EXIT") or None,
+              "infrastructure_phase": os.environ.get("INFRA_PHASE") or None,
               "coverage": "Android 34 hosted emulator, synthetic offline UI only; no real phone timing, audio or haptics; no IELTS atlas"
           }
           exit_code = runner_status["smoke_script_exit"]
@@ -382,6 +458,13 @@ jobs:
               result.write_text(json.dumps({
                   "status": "unverified", "reason": "The hosted UI script did not produce a result."
               }, ensure_ascii=False, indent=2), encoding="utf-8")
+          report = json.loads(result.read_text(encoding="utf-8"))
+          if exit_code == "0" and (
+              report.get("status") != "pass"
+              or report.get("source_sha") != runner_status["source_commit"]
+              or report.get("installed_sha256") != runner_status["apk_sha256"]
+          ):
+              raise SystemExit("Passing UI result does not identify the verified APK/source.")
           (out / "runner-status.json").write_text(
               json.dumps(runner_status, ensure_ascii=False, indent=2), encoding="utf-8")
           metadata = {"result.json", "runner-status.json"}
