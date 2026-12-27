@@ -29,8 +29,8 @@ import java.util.List;
 public class PlotView extends View {
 
     private static final int C_BG = StudyUI.BG;
-    private static final int C_GRID = StudyUI.LINE;
-    private static final int C_AXIS=StudyUI.mix(StudyUI.LINE,StudyUI.SECONDARY,.48f);
+    private static final int C_GRID=StudyUI.mix(StudyUI.BG,StudyUI.LINE,.80f);
+    private static final int C_AXIS=StudyUI.mix(StudyUI.LINE,StudyUI.SECONDARY,.60f);
     private static final int C_TICK = StudyUI.MUTED;
     private static final int C_CURVE = StudyUI.MINT;
     private static final int C_DERIV = StudyUI.AMBER;
@@ -82,7 +82,7 @@ public class PlotView extends View {
         pAxis.setStyle(Paint.Style.STROKE);
 
         pCurve.setColor(C_CURVE);
-        pCurve.setStrokeWidth(dp(2.4f));
+        pCurve.setStrokeWidth(dp(2.2f));
         pCurve.setStyle(Paint.Style.STROKE);
         pCurve.setAntiAlias(true);
         pCurve.setStrokeJoin(Paint.Join.ROUND);

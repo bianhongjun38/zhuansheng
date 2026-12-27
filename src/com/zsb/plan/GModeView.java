@@ -1,6 +1,5 @@
 package com.zsb.plan;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.Canvas;
@@ -40,7 +39,7 @@ public class GModeView extends LinearLayout {
     private static final int C_PURPLE = StudyUI.MINT;
     private static final int C_TEAL = StudyUI.TEAL;
     private static final int C_ORANGE = StudyUI.PEACH;
-    private static final int C_GREEN = 0xFF8CDFAB;
+    private static final int C_GREEN = StudyUI.MINT;
     private static final int C_RED = StudyUI.PINK;
     private static final int C_AMBER = StudyUI.AMBER;
     // Only freshly generated routes are edge-constrained. Old raw maps preserve their access.
@@ -78,7 +77,7 @@ public class GModeView extends LinearLayout {
         LinearLayout head = new LinearLayout(getContext());
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(dp(16), dp(12), dp(16), dp(10));
-        head.setBackgroundColor(C_BG);
+        head.setBackgroundColor(C_BG2);
 
         TextView back = StudyUI.button(getContext(), "‹", C_BG2, C_PURPLE);
         back.setTextSize(26);
@@ -91,7 +90,8 @@ public class GModeView extends LinearLayout {
         LinearLayout labels = new LinearLayout(getContext());
         labels.setOrientation(VERTICAL);
         labels.setPadding(dp(12), 0, 0, 0);
-        headerTitle = StudyUI.text(getContext(), "词汇塔", 22, C_FG, true);
+        headerTitle = StudyUI.text(getContext(), "词汇塔", 23, C_FG, true);
+        headerTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
         headerStatus = tv("", 12, C_FG2);
         headerStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         labels.addView(headerTitle);
@@ -104,7 +104,7 @@ public class GModeView extends LinearLayout {
 
         body = new LinearLayout(getContext());
         body.setOrientation(VERTICAL);
-        body.setPadding(dp(16), dp(8), dp(16), dp(24));
+        body.setPadding(dp(14), dp(7), dp(14), dp(24));
         scroller = new ScrollView(getContext());
         scroller.setFillViewport(true);
         scroller.setClipToPadding(false);
@@ -266,8 +266,8 @@ public class GModeView extends LinearLayout {
         LinearLayout card = encounterHero("存档恢复", "恢复词汇塔", C_AMBER);
         card.addView(sub(message));
         card.addView(bigBtn("重试", C_PURPLE, this::show));
-        card.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
-                .setTitle("重新开始路线？")
+        card.addView(smallBtn("重新开始路线", () -> new AtlasDialog.Builder(getContext())
+                .setTitle("重新开始路线？").setDestructive(true).setAccent(StudyUI.PINK)
                 .setMessage("这条路线与本局牌组、金币、道具将清空。历史学习记录保留。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重新开始", (dialog, which) -> resetRoute()).show()));
@@ -280,6 +280,7 @@ public class GModeView extends LinearLayout {
         updateHead();
         LinearLayout card = encounterHero("战斗纪录 · 已保存",
                 result.win ? "胜利" : "失败", result.win ? C_GREEN : C_RED);
+        addVignette(card, result.win ? GameData.N_ELITE : GameData.N_BATTLE, result.win ? C_GREEN : C_RED);
         GameData.Enemy enemy = data.enemyById(result.enemyId);
         if (enemy != null) card.addView(sub(enemy.name));
         card.addView(sub("已恢复上次战斗结果 · 不会重复结算"));
@@ -390,14 +391,15 @@ public class GModeView extends LinearLayout {
 
         // The route itself is the first destination, not a dashboard hidden below a menu.
         LinearLayout status = box();
-        status.setBackground(StudyUI.wash(getContext(), C_PURPLE, 17));
+        status.setBackground(round(C_BG2, 20, C_LINE));
         status.setPadding(dp(12), dp(9), dp(12), dp(10));
         LinearLayout summary = new LinearLayout(getContext());
         summary.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleColumn = new LinearLayout(getContext());
         titleColumn.setOrientation(VERTICAL);
-        titleColumn.addView(StudyUI.text(getContext(), "第 " + store.floorNo() + " 层",
-                21, C_FG, true));
+        TextView floorTitle = StudyUI.text(getContext(), "第 " + store.floorNo() + " 层", 23, C_FG, true);
+        floorTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        titleColumn.addView(floorTitle);
         titleColumn.addView(StudyUI.text(getContext(), "地图 " + (store.layer() + 1)
                 + " · 路线 " + (row + 1) + " / " + map.rows(), 12, C_FG2, false));
         summary.addView(titleColumn, new LinearLayout.LayoutParams(0,
@@ -464,8 +466,8 @@ public class GModeView extends LinearLayout {
         records.addView(metrics);
         body.addView(records);
 
-        body.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
-                .setTitle("重新开始路线？")
+        body.addView(smallBtn("重新开始路线", () -> new AtlasDialog.Builder(getContext())
+                .setTitle("重新开始路线？").setDestructive(true).setAccent(StudyUI.PINK)
                 .setMessage("这条路线与本局牌组、金币、道具将清空。历史学习记录保留。")
                 .setNegativeButton("继续当前路线", null)
                 .setPositiveButton("重新开始", (dialog, which) -> resetRoute())
@@ -482,8 +484,10 @@ public class GModeView extends LinearLayout {
         heading.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout label = new LinearLayout(getContext());
         label.setOrientation(VERTICAL);
-        label.addView(StudyUI.text(getContext(), "路线一览", 21, C_FG, true));
-        label.addView(StudyUI.text(getContext(), "连线地图 · 点亮节点前往", 11, C_TEAL, false));
+        TextView mapTitle = StudyUI.text(getContext(), "路线一览", 23, C_FG, true);
+        mapTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        label.addView(mapTitle);
+        label.addView(StudyUI.eyebrow(getContext(), "远征图谱  /  点亮节点前往", C_TEAL));
         heading.addView(label, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView expand = StudyUI.button(getContext(), "展开全图", C_BG3, C_FG);
@@ -550,9 +554,11 @@ public class GModeView extends LinearLayout {
         size.topMargin = dp(8);
         row.setLayoutParams(size);
 
-        TextView icon = StudyUI.text(getContext(), nodeGlyph(type), 20, nodeColor(type), true);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(round(C_BG2, 14, nodeColor(type)));
+        android.widget.ImageView icon = new android.widget.ImageView(getContext());
+        icon.setImageDrawable(new RouteStamp(type, nodeColor(type)));
+        icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        icon.setPadding(dp(11), dp(11), dp(11), dp(11));
+        icon.setBackground(round(C_BG, 24, C_LINE));
         icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(48), dp(48));
         iconSize.rightMargin = dp(12);
@@ -594,7 +600,7 @@ public class GModeView extends LinearLayout {
             case GameData.N_CAMP: return C_ORANGE;
             case GameData.N_CHEST: return C_TEAL;
             case GameData.N_ELITE: return C_RED;
-            case GameData.N_EVENT: return 0xFFB8B1F0;
+            case GameData.N_EVENT: return StudyUI.LAVENDER;
             default: return C_PURPLE;
         }
     }
@@ -817,6 +823,7 @@ public class GModeView extends LinearLayout {
         int heal = Math.max(10, Math.round(maxHp * 0.3f));
 
         LinearLayout card = encounterHero("营地 · 补给", "篝火", C_ORANGE);
+        addVignette(card, GameData.N_CAMP, C_ORANGE);
         card.addView(sub("在下一场战斗前，恢复受损的体力。"));
         int hp = store.curHp() <= 0 ? maxHp : Math.min(store.curHp(), maxHp);
         card.addView(resourceBar("当前生命", hp, maxHp, C_ORANGE));
@@ -854,6 +861,7 @@ public class GModeView extends LinearLayout {
         boolean premier = store.hasSpecial("premier");
         double priceMul = premier ? .7 : 1.0;
         LinearLayout header = encounterHero("构筑商店 · 购买 / 删牌", "山间牌铺", C_AMBER);
+        addVignette(header, GameData.N_SHOP, C_AMBER);
         header.addView(statTile("可用金币", String.valueOf(store.gold()), C_AMBER));
         header.addView(sub("每站完成一项交易后前进，也可不花金币。"));
         if (premier) header.addView(sub("旧版 Premier 收藏仍享商店 30% 折扣。"));
@@ -929,8 +937,8 @@ public class GModeView extends LinearLayout {
         for (DeckBattle.Card card : deck) {
             LinearLayout panel = deckCardPanel(card);
             TextView remove = bigBtn("移除这张 " + card.title, C_ORANGE,
-                    () -> new AlertDialog.Builder(getContext())
-                            .setTitle("移除「" + card.title + "」？")
+                    () -> new AtlasDialog.Builder(getContext())
+                            .setTitle("移除「" + card.title + "」？").setDestructive(true).setAccent(C_ORANGE)
                             .setMessage("支付 " + price + " 金币，将这张牌从当前牌组永久移除。")
                             .setNegativeButton("取消", null)
                             .setPositiveButton("移除", (dialog, which) -> {
@@ -951,14 +959,34 @@ public class GModeView extends LinearLayout {
 
     private LinearLayout deckCardPanel(DeckBattle.Card card) {
         int tint = card.kind == DeckBattle.ATTACK ? C_ORANGE
-                : card.kind == DeckBattle.POWER ? 0xFFB8B1F0 : C_TEAL;
+                : card.kind == DeckBattle.POWER ? StudyUI.LAVENDER : C_TEAL;
         LinearLayout panel = box();
-        panel.setBackground(round(C_BG3, 16, tint));
-        panel.addView(eyebrow((card.kind == DeckBattle.ATTACK ? "攻击" :
+        panel.setBackground(round(C_BG2, 15, StudyUI.mix(C_LINE, tint, .42f)));
+        LinearLayout top = new LinearLayout(getContext());
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.ImageView sigil = new android.widget.ImageView(getContext());
+        int motif = card.kind == DeckBattle.ATTACK ? GameData.N_BATTLE :
+                card.kind == DeckBattle.POWER ? GameData.N_ELITE : GameData.N_EVENT;
+        sigil.setImageDrawable(new RouteStamp(motif, tint));
+        sigil.setPadding(dp(10), dp(10), dp(10), dp(10));
+        sigil.setBackground(round(StudyUI.mix(C_BG, tint, .08f), 25, C_LINE));
+        sigil.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams sealSize = new LinearLayout.LayoutParams(dp(49), dp(49));
+        sealSize.rightMargin = dp(11); top.addView(sigil, sealSize);
+        LinearLayout face = new LinearLayout(getContext()); face.setOrientation(VERTICAL);
+        face.addView(StudyUI.eyebrow(getContext(), (card.kind == DeckBattle.ATTACK ? "攻击" :
                 card.kind == DeckBattle.POWER ? "能力" : "技能") + " · " + card.cost + " 能量", tint));
-        panel.addView(StudyUI.text(getContext(), card.title + " · " + card.word, 19, C_FG, true));
+        TextView name = StudyUI.text(getContext(), card.title + " · " + card.word, 19, C_FG, true);
+        name.setTypeface(Typeface.create("serif", Typeface.BOLD)); face.addView(name);
+        top.addView(face, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panel.addView(top);
         panel.addView(sub(card.meaning));
-        panel.addView(StudyUI.text(getContext(), card.description, 14, tint, false));
+        TextView effect = StudyUI.text(getContext(), card.description, 14, tint, true);
+        effect.setPadding(dp(9), dp(7), dp(9), dp(7));
+        effect.setBackground(round(StudyUI.mix(C_BG, tint, .07f), 9, 0));
+        LinearLayout.LayoutParams effectLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        effectLp.topMargin = dp(7); panel.addView(effect, effectLp);
         return panel;
     }
 
@@ -1028,6 +1056,7 @@ public class GModeView extends LinearLayout {
         updateHead();
         List<DeckBattle.Card> deck = DeckSession.deck(store);
         LinearLayout header = encounterHero("远征资产 · 有限牌组", "牌组与背包", C_AMBER);
+        addVignette(header, GameData.N_SHOP, C_AMBER);
         LinearLayout metrics = new LinearLayout(getContext());
         metrics.addView(statTile("牌组", deck.size() + " 张", C_PURPLE),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1074,7 +1103,7 @@ public class GModeView extends LinearLayout {
             for (GameData.Item item : data.items) if (item.id.equals(id)) {
                 salvage.addView(guideRow("旧道具", item.nameEn, "地图兑换 · +15 金币", C_TEAL));
                 salvage.addView(smallBtn("兑换「" + item.nameEn + "」", () ->
-                        new AlertDialog.Builder(getContext()).setTitle("兑换旧道具？")
+                        new AtlasDialog.Builder(getContext()).setTitle("兑换旧道具？").setDestructive(true).setAccent(C_AMBER)
                                 .setMessage("这件旧道具会被消耗，获得 15 金币。")
                                 .setNegativeButton("保留", null)
                                 .setPositiveButton("兑换", (dialog, which) -> {
@@ -1111,6 +1140,7 @@ public class GModeView extends LinearLayout {
         int gold = 20 + rnd.nextInt(30) + store.layer() * 5;
 
         LinearLayout card = encounterHero("宝藏 · 风险未知", "遗落的宝箱", C_AMBER);
+        addVignette(card, GameData.N_CHEST, C_AMBER);
         card.addView(statTile("潜在金币", "+" + gold, C_AMBER));
         card.addView(sub("箱中的回报真实诱人，但也可能藏着等待你的宝箱怪。"));
         body.addView(card);
@@ -1156,7 +1186,8 @@ public class GModeView extends LinearLayout {
             return;
         }
 
-        LinearLayout card = encounterHero("奇遇 · 选择有后果", ev.title, 0xFFB8B1F0);
+        LinearLayout card = encounterHero("奇遇 · 选择有后果", ev.title, StudyUI.LAVENDER);
+        addVignette(card, GameData.N_EVENT, StudyUI.LAVENDER);
         card.addView(sub(ev.desc));
         body.addView(card);
 
@@ -1431,10 +1462,11 @@ public class GModeView extends LinearLayout {
 
     private LinearLayout encounterHero(String category, String heading, int tint) {
         LinearLayout panel = box();
-        panel.setBackground(StudyUI.wash(getContext(), tint, 22));
+        panel.setBackground(round(C_BG2, 21, StudyUI.mix(C_LINE, tint, .40f)));
         panel.setPadding(dp(17), dp(15), dp(17), dp(18));
         panel.addView(eyebrow(category, tint));
-        TextView name = StudyUI.text(getContext(), heading, 28, C_FG, true);
+        TextView name = StudyUI.text(getContext(), heading, 29, C_FG, true);
+        name.setTypeface(Typeface.create("serif", Typeface.BOLD));
         name.setPadding(0, 0, 0, dp(4));
         panel.addView(name);
         return panel;
@@ -1490,6 +1522,95 @@ public class GModeView extends LinearLayout {
         return row;
     }
 
+    /** Original engraved route symbols: each stop has a real, consistently reused icon. */
+    private final class RouteStamp extends android.graphics.drawable.Drawable {
+        private final int kind, tint;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path line = new Path();
+        RouteStamp(int kind, int tint) { this.kind = kind; this.tint = tint; }
+        @Override public void draw(Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() < 1 || b.height() < 1) return;
+            canvas.save(); canvas.translate(b.left, b.top);
+            canvas.scale(b.width() / 40f, b.height() / 40f);
+            p.setColor(tint); p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.2f); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+            switch (kind) {
+                case GameData.N_SHOP:
+                    canvas.drawRoundRect(8, 7, 30, 31, 3, 3, p);
+                    canvas.drawLine(12, 4, 33, 4, p); canvas.drawLine(33, 4, 33, 27, p);
+                    poly(canvas, 19, 12, 24, 18, 19, 24, 14, 18, 19, 12);
+                    break;
+                case GameData.N_CAMP:
+                    poly(canvas, 19, 5, 15, 13, 10, 19, 10, 26, 15, 31, 25, 31,
+                            31, 25, 28, 17, 23, 20, 19, 5);
+                    canvas.drawLine(9, 35, 31, 35, p); canvas.drawLine(15, 31, 25, 19, p);
+                    break;
+                case GameData.N_CHEST:
+                    canvas.drawRoundRect(5, 10, 35, 32, 3, 3, p);
+                    canvas.drawLine(5, 19, 35, 19, p); canvas.drawRect(16, 17, 24, 24, p);
+                    canvas.drawLine(12, 10, 12, 17, p); canvas.drawLine(28, 10, 28, 17, p);
+                    break;
+                case GameData.N_ELITE:
+                    poly(canvas, 7, 29, 5, 12, 14, 18, 20, 7, 26, 18, 35, 12, 33, 29, 7, 29);
+                    canvas.drawLine(7,34,33,34,p); canvas.drawCircle(20,22,2.5f,p);
+                    break;
+                case GameData.N_EVENT:
+                    canvas.drawCircle(20,20,15,p);
+                    poly(canvas,20,6,25,15,34,20,25,25,20,34,15,25,6,20,15,15,20,6);
+                    canvas.drawCircle(20,20,2.7f,p);
+                    break;
+                default:
+                    poly(canvas,8,7,15,10,31,26,26,31,10,15,8,7);
+                    poly(canvas,32,7,25,10,9,26,14,31,30,15,32,7);
+                    canvas.drawLine(6,25,15,34,p); canvas.drawLine(25,34,34,25,p);
+            }
+            canvas.restore();
+        }
+        private void poly(Canvas c, float... points) {
+            line.reset(); line.moveTo(points[0], points[1]);
+            for (int i=2;i+1<points.length;i+=2) line.lineTo(points[i],points[i+1]);
+            c.drawPath(line,p);
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    private void addVignette(LinearLayout panel, int kind, int tint) {
+        View illustration = new View(getContext()) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final RouteStamp seal = new RouteStamp(kind, tint);
+            @Override protected void onDraw(Canvas c) {
+                super.onDraw(c);
+                float w=getWidth(), h=getHeight(), cx=w/2f, cy=h/2f;
+                p.setColor(StudyUI.mix(C_BG,tint,.07f)); p.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(0,0,w,h,dp(13),dp(13),p);
+                p.setColor(StudyUI.mix(C_LINE,tint,.34f)); p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(1)); c.drawRoundRect(dp(5),dp(5),w-dp(5),h-dp(5),dp(9),dp(9),p);
+                float radius=Math.min(h*.39f,w*.17f);
+                p.setColor(StudyUI.mix(C_BG2,tint,.08f)); p.setStyle(Paint.Style.FILL);
+                c.drawCircle(cx,cy,radius,p);
+                p.setStyle(Paint.Style.STROKE);p.setColor(tint);
+                c.drawCircle(cx,cy,radius,p);c.drawCircle(cx,cy,radius-dp(4),p);
+                int inset=(int)(radius*.63f);
+                seal.setBounds((int)cx-inset,(int)cy-inset,(int)cx+inset,(int)cy+inset);
+                seal.draw(c);
+                p.setColor(StudyUI.mix(C_LINE,tint,.5f));p.setStyle(Paint.Style.STROKE);
+                for(int side=-1;side<=1;side+=2) {
+                    float start=cx+side*(radius+dp(8)), end=cx+side*(w*.42f);
+                    c.drawLine(start,cy,end,cy,p);
+                    for(int j=0;j<3;j++){float x=start+(end-start)*(j+.5f)/3f;
+                        c.drawLine(x,cy-dp(4),x,cy+dp(4),p);}
+                }
+            }
+        };
+        illustration.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(94));
+        lp.setMargins(0,dp(8),0,dp(8));panel.addView(illustration,lp);
+    }
+
     /** Connections are painted underneath real Android nodes, which remain keyboard/touch accessible. */
     private final class RouteGraph extends LinearLayout {
         private final GameData.RouteMap map;
@@ -1510,19 +1631,19 @@ public class GModeView extends LinearLayout {
             this.reachable = new ArrayList<>(reachable);
             setOrientation(VERTICAL);
             setPadding(dp(5), dp(5), dp(5), dp(7));
-            setBackground(round(C_BG, 14, C_LINE));
+            setBackground(round(C_BG, 19, C_LINE));
             setClipChildren(false);
             wire.setStrokeCap(Paint.Cap.ROUND);
             wire.setStyle(Paint.Style.STROKE);
             for (int r = from; r < until; r++) {
                 LinearLayout line = new LinearLayout(context);
                 line.setGravity(Gravity.CENTER_VERTICAL);
-                line.setPadding(0, dp(r == from ? 2 : 11), 0, dp(2));
+                line.setPadding(0, dp(r == from ? 2 : 13), 0, dp(2));
                 TextView floor = StudyUI.text(context, String.valueOf(firstFloor + r), 12,
                         r == nextRow ? C_PURPLE : C_FG3, true);
                 floor.setGravity(Gravity.CENTER_VERTICAL);
                 floor.setContentDescription("第 " + (firstFloor + r) + " 层");
-                line.addView(floor, new LinearLayout.LayoutParams(dp(28), dp(48)));
+                line.addView(floor, new LinearLayout.LayoutParams(dp(24), dp(57)));
                 List<TextView> layer = new ArrayList<>();
                 for (int c = 0; c < map.row(r).size(); c++) {
                     final int target = c;
@@ -1538,11 +1659,15 @@ public class GModeView extends LinearLayout {
                             : StudyUI.text(context, label, 12, tint, true);
                     chip.setTextSize(12);
                     chip.setGravity(Gravity.CENTER);
-                    chip.setMinHeight(dp(48));
-                    chip.setPadding(dp(3), dp(5), dp(3), dp(5));
+                    chip.setMinHeight(dp(57));
+                    chip.setPadding(dp(3), dp(4), dp(3), dp(4));
+                    RouteStamp stamp = new RouteStamp(node.type, tint);
+                    stamp.setBounds(0, 0, dp(23), dp(23));
+                    chip.setCompoundDrawables(null, stamp, null, null);
+                    chip.setCompoundDrawablePadding(dp(2));
                     chip.setBackground(available
-                            ? StudyUI.touch(context, StudyUI.mix(C_BG3, tint, .16f), 13, tint)
-                            : round(visited ? StudyUI.mix(C_BG, C_TEAL, .09f) : C_BG2,
+                            ? StudyUI.touch(context, StudyUI.mix(C_BG2, tint, .10f), 13, tint)
+                            : round(visited ? StudyUI.mix(C_BG, C_TEAL, .07f) : C_BG2,
                             13, visited ? C_TEAL : C_LINE));
                     chip.setContentDescription("第 " + (firstFloor + r) + " 层 " + name
                             + "，" + (available ? "可前往" : visited ? "已到达" : "尚未开放"));
@@ -1553,7 +1678,7 @@ public class GModeView extends LinearLayout {
                     // than stretching a one-node floor into a long menu button.
                     line.addView(new android.widget.Space(context), new LinearLayout.LayoutParams(
                             0, dp(1), 1f));
-                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(64),
+                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(60),
                             ViewGroup.LayoutParams.WRAP_CONTENT);
                     line.addView(chip, size);
                     layer.add(chip);
@@ -1600,8 +1725,7 @@ public class GModeView extends LinearLayout {
     // ── 控件 ─────────────────────────────────────────────
 
     private void toast(String s) {
-        android.widget.Toast.makeText(getContext(), s,
-                android.widget.Toast.LENGTH_SHORT).show();
+        StudyUI.feedback(getContext(), s);
     }
 
     private LinearLayout box() {
@@ -1618,7 +1742,7 @@ public class GModeView extends LinearLayout {
 
     private TextView title(String s) {
         TextView t = tv(s, 21, C_FG);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTypeface(Typeface.create("serif", Typeface.BOLD));
         return t;
     }
 

@@ -17,8 +17,6 @@ import java.util.List;
 final class DeckHandView extends HorizontalScrollView {
     private final Fan fan;
     private int selected = -1, viewportW;
-    private boolean resetScroll;
-
     DeckHandView(Context c) {
         super(c);
         setHorizontalScrollBarEnabled(false);
@@ -36,11 +34,10 @@ final class DeckHandView extends HorizontalScrollView {
         fan.removeAllViews();
         selected = -1;
         for(View v : cards) fan.addView(v,new ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.WRAP_CONTENT));
-        resetScroll=cards.size()<=5;
         requestLayout();
         post(() -> {
             int overflow=Math.max(0,fan.getWidth()-getWidth());
-            scrollTo(resetScroll&&overflow==0?0:Math.min(previous,overflow),0);
+            scrollTo(Math.min(previous,overflow),0);
         });
     }
 

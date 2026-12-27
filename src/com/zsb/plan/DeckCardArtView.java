@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
@@ -29,8 +30,8 @@ final class DeckCardArtView extends LinearLayout {
                     int tone, boolean playable, long instanceId, String key, String targetLabel) {
         super(c);
         this.playable = playable;
-        ink = tone == ATTACK ? 0xFFFFB477 : tone == GUARD ? 0xFF8BCFFC
-                : tone == POWER ? 0xFFC7ADF8 : 0xFF76E4C4;
+        ink=tone==ATTACK?StudyUI.PEACH:tone==GUARD?StudyUI.BLUE:
+                tone==POWER?StudyUI.LAVENDER:StudyUI.MINT;
         name=safe(name);word=safe(word);type=safe(type);effect=safe(effect);fullEffect=effect;shortEffect=safe(compactEffect);
         String price = cost < 0 ? "—" : Integer.toString(cost);
         label = name + (word.isEmpty()||name.contains(word)?"":" · "+word) + "，" + type + "，能量 " + price + "，" + effect
@@ -49,7 +50,8 @@ final class DeckCardArtView extends LinearLayout {
         costView.setMinWidth(dp(30));
         costView.setMinHeight(dp(30));
         costView.setPadding(dp(4), dp(3), dp(4), dp(3));
-        costView.setBackground(shape(mix(StudyUI.BG, ink, .26f), 12, ink, 1.5f));
+        costView.setTextColor(StudyUI.SURFACE);
+        costView.setBackground(shape(ink,12,ink,1f));
         header.addView(costView);
         tag = text(type, 10.5f, ink, true);
         tag.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -68,7 +70,8 @@ final class DeckCardArtView extends LinearLayout {
         title.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         addView(title, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        wordView=text(word,11.5f,ink,true);
+        wordView=text(word,13,ink,true);
+        wordView.setTypeface(Typeface.create("serif",Typeface.BOLD));
         wordView.setGravity(Gravity.CENTER);
         wordView.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         wordView.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
@@ -110,7 +113,7 @@ final class DeckCardArtView extends LinearLayout {
             plate.height=dp(compact?29:44);plate.topMargin=dp(3);plate.bottomMargin=dp(compact?2:4);
             art.setLayoutParams(plate);
             title.setTextSize(compact?13:15);
-            wordView.setTextSize(compact?10:11.5f);
+            wordView.setTextSize(compact?10.8f:14f);
             body.setTextSize(compact?10.4f:11.7f);
             body.setPadding(dp(1),dp(4),dp(1),0);
             body.setLineSpacing(dp(compact?0:1.5f),1f);
@@ -122,13 +125,13 @@ final class DeckCardArtView extends LinearLayout {
     @Override public void setSelected(boolean value) {
         super.setSelected(value);
         if (!ready) return;
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{mix(0xFF202B31, ink, value ? .30f : .14f), 0xFF14232B, 0xFF0D1920});
-        d.setCornerRadius(dp(12));
-        d.setStroke(dp(value ? 2.5f : 1), value ? ink : mix(0xFF35444D, ink, .45f));
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{mix(0xFFFFFDF8,ink,value?.13f:.035f),0xFFFFFDF8,0xFFF0E8D9});
+        d.setCornerRadius(dp(11));
+        d.setStroke(dp(value?2.5f:1),value?ink:mix(StudyUI.LINE,ink,.19f));
         setBackground(d);
-        setElevation(dp(value ? 10 : 2));
-        setAlpha(playable || value ? 1f : .64f);
+        setElevation(dp(value?9:3));
+        setAlpha(playable||value?1f:.77f);
         setContentDescription(label + (value ? "，已选中" : ""));
     }
 
@@ -175,8 +178,8 @@ final class DeckCardArtView extends LinearLayout {
             float r=Math.min(h*.32f,w*.20f);
             float u=Math.max(1f,getResources().getDisplayMetrics().density*.8f);
             box.set(u,u,w-u,h-u);
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF0C181E);
-            canvas.drawRoundRect(box,h*.16f,h*.16f,p);
+            p.setStyle(Paint.Style.FILL);p.setColor(mix(0xFFF0E7D7,ink,.075f));
+            canvas.drawRoundRect(box,h*.12f,h*.12f,p);
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u);
             p.setColor((ink & 0xFFFFFF)|0x38000000);
             for(int i=0;i<4;i++) {

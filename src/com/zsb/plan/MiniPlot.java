@@ -32,8 +32,8 @@ public class MiniPlot extends View {
         axis.setStyle(Paint.Style.STROKE);
         axis.setStrokeWidth(dp(1f));
         axis.setColor(StudyUI.mix(StudyUI.LINE,StudyUI.MUTED,.34f));
-        surface.setColor(StudyUI.BG);
-        grid.setColor(StudyUI.LINE);grid.setStrokeWidth(dp(.6f));
+        surface.setColor(StudyUI.mix(StudyUI.BG,StudyUI.SURFACE,.40f));
+        grid.setColor(StudyUI.mix(StudyUI.BG,StudyUI.LINE,.82f));grid.setStrokeWidth(dp(.6f));
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 

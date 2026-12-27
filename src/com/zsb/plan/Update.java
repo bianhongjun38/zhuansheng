@@ -941,12 +941,16 @@ public class Update {
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
         LinearLayout card = StudyUI.hero(act, StudyUI.TEAL);
         card.addView(StudyUI.eyebrow(act, "应用更新 · 正式安装包", StudyUI.TEAL));
-        card.addView(StudyUI.text(act, "发现新版本", 27, StudyUI.TEXT, true));
+        TextView updateTitle=StudyUI.text(act,"发现新版本",29,StudyUI.TEXT,true);
+        updateTitle.setTypeface(android.graphics.Typeface.create("serif",android.graphics.Typeface.BOLD));
+        card.addView(updateTitle);
         LinearLayout versions = new LinearLayout(act);
         versions.setGravity(android.view.Gravity.CENTER_VERTICAL);
         versions.addView(versionBadge("当前", "v" + localVersionName(), StudyUI.SECONDARY),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        versions.addView(StudyUI.text(act, " → ", 18, StudyUI.MINT, true));
+        TextView bridge = StudyUI.text(act,"→",22,StudyUI.MINT,true);
+        bridge.setGravity(android.view.Gravity.CENTER);
+        versions.addView(bridge,new LinearLayout.LayoutParams(StudyUI.dp(act,35),ViewGroup.LayoutParams.WRAP_CONTENT));
         versions.addView(versionBadge("可更新", "v" + ver, StudyUI.MINT),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addUpdateRow(card, versions, 12);
@@ -969,7 +973,8 @@ public class Update {
         Dialog update = updateDialog(card);
         TextView install = StudyUI.primary(act, "立即更新");
         install.setOnClickListener(v -> {
-            update.dismiss();
+            if (!v.isAttachedToWindow() || !v.isEnabled()) return;
+            v.setEnabled(false); update.dismiss();
             download(urls, expectSize);
         });
         addUpdateRow(card, install, 16);
@@ -993,7 +998,7 @@ public class Update {
                 StudyUI.dp(act, 10), StudyUI.dp(act, 9));
         box.setBackground(StudyUI.round(act, StudyUI.RAISED, 13, StudyUI.LINE));
         box.addView(StudyUI.text(act, label, 11, StudyUI.SECONDARY, false));
-        box.addView(StudyUI.text(act, version, 18, tint, true));
+        box.addView(StudyUI.numeral(act, version, 23, tint));
         return box;
     }
 
@@ -1005,24 +1010,11 @@ public class Update {
     }
 
     private Dialog updateDialog(LinearLayout card) {
-        Dialog dialog = new Dialog(act, android.R.style.Theme_Material_Dialog_NoActionBar);
-        ScrollView scroll = new ScrollView(act);
-        scroll.setClipToPadding(false);
-        scroll.setFillViewport(false);
-        scroll.addView(card);
-        dialog.setContentView(scroll);
-        return dialog;
+        return new AtlasDialog.Builder(act).setAccent(StudyUI.TEAL).setBare(true).setView(card).create();
     }
 
     private void showUpdateDialog(Dialog dialog) {
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            int width = act.getResources().getDisplayMetrics().widthPixels - StudyUI.dp(act, 28);
-            window.setLayout(Math.max(1, Math.min(width, StudyUI.dp(act, 440))),
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
+        dialog.show(); // AtlasDialog owns the bounded responsive window and safe scrolling.
     }
 
     private final class DownloadProgress {
@@ -1033,7 +1025,9 @@ public class Update {
         DownloadProgress() {
             LinearLayout card = StudyUI.hero(act, StudyUI.TEAL);
             card.addView(StudyUI.eyebrow(act, "下载 · 安装前检查", StudyUI.TEAL));
-            card.addView(StudyUI.text(act, "正在下载更新", 24, StudyUI.TEXT, true));
+            TextView downloadTitle=StudyUI.text(act,"正在下载更新",27,StudyUI.TEXT,true);
+            downloadTitle.setTypeface(android.graphics.Typeface.create("serif",android.graphics.Typeface.BOLD));
+            card.addView(downloadTitle);
             status = StudyUI.text(act, "正在连接…", 20, StudyUI.MINT, true);
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             card.addView(StudyUI.text(act,
@@ -1373,7 +1367,7 @@ public class Update {
     private void toastOnUi(final String s) {
         ui.post(new Runnable() {
             public void run() {
-                android.widget.Toast.makeText(act, s, android.widget.Toast.LENGTH_SHORT).show();
+                if (act != null && !act.isFinishing() && !act.isDestroyed()) StudyUI.feedback(act, s);
             }
         });
     }

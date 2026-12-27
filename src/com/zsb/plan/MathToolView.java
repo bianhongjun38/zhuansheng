@@ -61,9 +61,7 @@ public class MathToolView {
     public void open(int tab) {
         final int initialTab = Math.max(0, Math.min(3, tab));
         if (!AssetBridge.hasMath(act)) {
-            android.widget.Toast.makeText(act,
-                    "数学工具没有打进这个安装包（构建时缺 assets/math）",
-                    android.widget.Toast.LENGTH_LONG).show();
+            StudyUI.feedback(act,"数学工具未包含本地资源。");
             return;
         }
 
@@ -76,8 +74,8 @@ public class MathToolView {
 
         LinearLayout toolbar=new LinearLayout(act);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(12),dp(6),dp(12),dp(6));
-        toolbar.setBackground(StudyUI.wash(act,StudyUI.BLUE,0));
+        toolbar.setPadding(dp(9),dp(4),dp(9),dp(4));
+        toolbar.setBackgroundColor(StudyUI.SURFACE);
         TextView back=StudyUI.button(act,"‹",StudyUI.RAISED,StudyUI.TEXT);
         back.setTextSize(24);back.setContentDescription("返回");
         back.setOnClickListener(v->host.dismiss());
@@ -85,7 +83,7 @@ public class MathToolView {
         LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
         identity.setPadding(dp(11),0,dp(7),0);
         identity.addView(StudyUI.eyebrow(act,"本地计算  /  数学工具箱",StudyUI.BLUE));
-        identity.addView(StudyUI.text(act,"数学工具",18,StudyUI.TEXT,true));
+        identity.addView(StudyUI.display(act,"数学工具",18,StudyUI.TEXT));
         toolbar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
         toolbar.addView(StudyUI.pill(act,"本机",StudyUI.BLUE));
         root.addView(toolbar);
@@ -94,8 +92,9 @@ public class MathToolView {
         root.addView(box, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        web = new WebView(act);
-        WebSettings s = web.getSettings();
+        web=new WebView(act);
+        final AtlasChrome chrome=AtlasChrome.attach(web,act,"数学工具",true);
+        WebSettings s=web.getSettings();
         s.setJavaScriptEnabled(true);            // 整个页面都是 JS 驱动的
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);             // 不需要 file://
@@ -198,6 +197,7 @@ public class MathToolView {
 
         WebView tool = web;
         dlg.setOnDismissListener(d -> {
+            chrome.close();
             tool.stopLoading();
             tool.removeJavascriptInterface("MathHost");
             box.removeView(tool);

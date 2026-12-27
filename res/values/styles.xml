@@ -1,20 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#101522</item>
-        <item name="android:navigationBarColor">#101522</item>
-        <item name="android:windowBackground">#101522</item>
-        <item name="android:colorBackground">#101522</item>
-        <item name="android:colorPrimary">#192332</item>
-        <item name="android:colorAccent">#86E4BE</item>
-        <item name="android:colorControlHighlight">#3586E4BE</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:textColorPrimary">#F6F1E7</item>
-        <item name="android:textColorSecondary">#C3CBD5</item>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F6F1E7</item>
+        <item name="android:navigationBarColor">#F6F1E7</item>
+        <item name="android:windowBackground">#F6F1E7</item>
+        <item name="android:colorBackground">#F6F1E7</item>
+        <item name="android:colorPrimary">#FFFDF8</item>
+        <item name="android:colorAccent">#4B6B45</item>
+        <item name="android:colorControlHighlight">#254B6B45</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:textColorPrimary">#1A2035</item>
+        <item name="android:textColorSecondary">#434B65</item>
         <item name="android:fontFamily">sans-serif</item>
-        <item name="android:colorControlNormal">#A4B4C5</item>
-        <item name="android:colorControlActivated">#86E4BE</item>
+        <item name="android:colorControlNormal">#626777</item>
+        <item name="android:colorControlActivated">#4B6B45</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+    <style name="AtlasModalTheme" parent="@style/AppTheme">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.42</item>
+        <item name="android:windowMinWidthMajor">0dp</item>
+        <item name="android:windowMinWidthMinor">0dp</item>
+        <item name="android:windowSoftInputMode">adjustResize|stateAlwaysHidden</item>
     </style>
 </resources>

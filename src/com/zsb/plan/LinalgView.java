@@ -74,7 +74,8 @@ public class LinalgView extends LinearLayout {
         // Keep the editable matrix and resulting graph together above the fold.
         addSection(buildMatrixBox());
 
-        LinearLayout graph=StudyUI.hero(act,C_BLUE);
+        LinearLayout graph=new LinearLayout(act);graph.setOrientation(VERTICAL);
+        graph.setBackground(StudyUI.round(act,C_BG2,16,0));
         graph.setPadding(dp(11),dp(10),dp(11),dp(11));
         graph.addView(StudyUI.eyebrow(act,"可视化 / 实际矩阵变换",C_BLUE));
         TextView graphGuide=StudyUI.text(act,"灰：原平面 · 蓝：变换后 · 金虚线：特征方向",12,C_FG2,false);
@@ -85,13 +86,16 @@ public class LinalgView extends LinearLayout {
         graph.addView(StudyUI.eyebrow(act,"预设 · 点按即可观察变换",StudyUI.LAVENDER));
         graph.addView(buildPresets());addSection(graph);
 
-        LinearLayout readings=StudyUI.hero(act,C_BLUE);
+        LinearLayout readings=new LinearLayout(act);readings.setOrientation(VERTICAL);
+        readings.setBackground(StudyUI.round(act,C_BG2,16,0));readings.setPadding(dp(15),dp(14),dp(15),dp(14));
         readings.addView(StudyUI.eyebrow(act,"实时读数  /  行列式、秩、迹、特征值",C_BLUE));
         tvInfo=StudyUI.text(act,"",14,C_FG2,false);
         tvInfo.setPadding(0,dp(10),0,0);tvInfo.setLineSpacing(dp(4),1f);
         readings.addView(tvInfo);addSection(readings);
 
-        LinearLayout explainer=StudyUI.hero(act,StudyUI.LAVENDER);
+        LinearLayout explainer=new LinearLayout(act);explainer.setOrientation(VERTICAL);
+        explainer.setBackground(StudyUI.round(act,StudyUI.mix(C_BG2,StudyUI.LAVENDER,.045f),16,0));
+        explainer.setPadding(dp(15),dp(14),dp(15),dp(14));
         explainer.addView(StudyUI.eyebrow(act,"怎样理解这个变换",StudyUI.LAVENDER));
         tvDesc=StudyUI.text(act,"",13.5f,C_FG2,false);
         tvDesc.setLineSpacing(dp(4),1f);tvDesc.setPadding(0,dp(9),0,0);
@@ -106,10 +110,11 @@ public class LinalgView extends LinearLayout {
 
     /** 2×2 输入框，按矩阵的样子摆（两行两列 + 括号）。 */
     private View buildMatrixBox() {
-        LinearLayout wrap=StudyUI.hero(act,C_TEAL);
+        LinearLayout wrap=new LinearLayout(act);wrap.setOrientation(VERTICAL);
+        wrap.setBackground(StudyUI.round(act,C_BG2,16,0));
         wrap.setPadding(dp(12),dp(10),dp(12),dp(10));
         LinearLayout heading=new LinearLayout(act);heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=StudyUI.text(act,"2 × 2 矩阵",20,C_FG,true);
+        TextView title=StudyUI.display(act,"2 × 2 矩阵",22,C_FG);
         heading.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
         heading.addView(StudyUI.pill(act,"编辑系数 · A",C_TEAL));
         wrap.addView(heading);
@@ -347,7 +352,7 @@ public class LinalgView extends LinearLayout {
 
             pBlue.setStyle(Paint.Style.STROKE);
             pBlue.setStrokeWidth(dp0(1.3f));
-            pBlue.setColor(0xAAA8C7FF);
+            pBlue.setColor(StudyUI.mix(C_BG,StudyUI.BLUE,.68f));
 
             pFill.setStyle(Paint.Style.FILL);
 
@@ -422,9 +427,10 @@ public class LinalgView extends LinearLayout {
             }
             path.close();
             // 翻面（det<0）用红色，正常用蓝色 —— 一眼看出手性变了没有
-            pFill.setColor(det>0?0x3386E4BE:0x44F6A6B5);
+            int pigment=det>0?C_TEAL:C_RED;
+            pFill.setColor(Color.argb(45,Color.red(pigment),Color.green(pigment),Color.blue(pigment)));
             c.drawPath(path, pFill);
-            pFill.setColor(det>0?0x9986E4BE:0x99F6A6B5);
+            pFill.setColor(det>0?C_TEAL:C_RED);
             pFill.setStyle(Paint.Style.STROKE);
             pFill.setStrokeWidth(dp0(1.2f));
             c.drawPath(path, pFill);

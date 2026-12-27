@@ -191,9 +191,13 @@ public class QuizView {
         root.setBackgroundColor(C_BG);
 
         root.addView(StudyUI.header(act, title, this::dismiss));
-        tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
-        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
-        root.addView(tvProgress);
+        LinearLayout ledger = new LinearLayout(act); ledger.setGravity(Gravity.CENTER_VERTICAL);
+        ledger.setPadding(dp(16),dp(7),dp(16),dp(5));
+        tvProgress = StudyUI.text(act, "", 13, C_FG, true);
+        tvProgress.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ledger.addView(tvProgress,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        ledger.addView(StudyUI.pill(act, "练习册", C_AMBER));
+        root.addView(ledger);
         progress = StudyUI.progress(act);
         StudyUI.addProgress(root, progress);
 
@@ -203,16 +207,25 @@ public class QuizView {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), dp(2), dp(16), dp(16));
 
-        LinearLayout question = StudyUI.hero(act, C_AMBER);
+        LinearLayout question = StudyUI.panel(act);
+        question.setBackground(StudyUI.round(act,C_BG2,16,StudyUI.LINE));
+        question.setPadding(dp(17),dp(17),dp(17),dp(19));
+        TextView folio = StudyUI.text(act, "问题  /  QUESTION", 12, C_AMBER, true);
+        folio.setLetterSpacing(.07f); question.addView(folio);
         tvQuestionKind = StudyUI.eyebrow(act, "题目", C_AMBER);
+        tvQuestionKind.setPadding(0,dp(6),0,dp(8));
         question.addView(tvQuestionKind);
+        View hairline = new View(act); hairline.setBackgroundColor(StudyUI.LINE);
+        question.addView(hairline, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(1)));
         tvStem = StudyUI.text(act, "", 19, C_FG, true);
-        tvStem.setLineSpacing(dp(6), 1f);
+        tvStem.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        tvStem.setPadding(0,dp(12),0,0);
+        tvStem.setLineSpacing(dp(6), 1.08f);
         tvStem.setTextIsSelectable(true);
         question.addView(tvStem);
         body.addView(question);
         optionsHeading = StudyUI.eyebrow(act, "选择答案 · 单选", C_TEAL);
-        optionsHeading.setPadding(dp(2), dp(14), 0, 0);
+        optionsHeading.setPadding(dp(2), dp(18), 0, dp(3));
         body.addView(optionsHeading);
 
         optBox = new LinearLayout(act);
@@ -274,14 +287,16 @@ public class QuizView {
             SpannableString label = new SpannableString(optionLetter(i) + "   " + text);
             label.setSpan(new ForegroundColorSpan(C_TEAL), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             label.setSpan(new StyleSpan(Typeface.BOLD), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            label.setSpan(new android.text.style.RelativeSizeSpan(1.16f), 0, 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             row.setText(label);
             row.setMinHeight(dp(58));
             row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             row.setTextSize(16);
             row.setTextColor(C_FG);
             row.setLineSpacing(dp(4), 1f);
-            row.setPadding(dp(15), dp(14), dp(15), dp(14));
-            row.setBackground(StudyUI.touch(act, C_BG2, 13, StudyUI.LINE));
+            row.setPadding(dp(17), dp(14), dp(16), dp(14));
+            row.setBackground(StudyUI.touch(act, C_BG2, 12, StudyUI.LINE));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, dp(5), 0, dp(5));
@@ -365,7 +380,7 @@ public class QuizView {
     }
 
     private void paint(TextView view, int color, String label) {
-        view.setBackground(StudyUI.round(act, C_BG3, 13, color));
+        view.setBackground(StudyUI.round(act, StudyUI.mix(C_BG2,color,.085f), 12, color));
         view.setTextColor(color);
         view.setText(view.getText() + "\n" + label);
     }
@@ -382,8 +397,19 @@ public class QuizView {
         wrap.setBackgroundColor(C_BG);
         LinearLayout card = StudyUI.hero(act, C_TEAL);
         card.addView(StudyUI.eyebrow(act, "学习记录 · 已保存", C_TEAL));
-        card.addView(StudyUI.text(act, "已完成 " + total + " 题", 26, C_FG, true));
-        card.addView(StudyUI.text(act, pct + "%", 48, C_TEAL, true));
+        TextView completedTitle = StudyUI.text(act, "已完成 " + total + " 题", 27, C_FG, true);
+        completedTitle.setTypeface(Typeface.create("serif",Typeface.BOLD));card.addView(completedTitle);
+        LinearLayout score = new LinearLayout(act);score.setGravity(Gravity.CENTER_VERTICAL);
+        score.setPadding(0,dp(14),0,dp(10));
+        TextView seal = StudyUI.numeral(act,pct + "%",34,C_TEAL);seal.setGravity(Gravity.CENTER);
+        seal.setBackground(StudyUI.round(act,StudyUI.mix(C_BG2,C_TEAL,.08f),48,C_TEAL));
+        score.addView(seal,new LinearLayout.LayoutParams(dp(94),dp(94)));
+        LinearLayout marks = new LinearLayout(act);marks.setOrientation(LinearLayout.VERTICAL);
+        marks.setPadding(dp(16),0,0,0);
+        marks.addView(StudyUI.eyebrow(act,"本轮成绩",C_TEAL));
+        marks.addView(StudyUI.numeral(act,right + " / " + total,22,C_FG));
+        score.addView(marks,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        card.addView(score);
         card.addView(StudyUI.text(act, "正确率 · 答对 " + right + " 题",
                 14, C_FG2, false));
         ProgressBar completed = StudyUI.progress(act);
@@ -404,7 +430,7 @@ public class QuizView {
     }
 
     private void Toast(String s) {
-        android.widget.Toast.makeText(act, s, android.widget.Toast.LENGTH_SHORT).show();
+        StudyUI.feedback(act, s);
     }
 
     private void dismiss() {

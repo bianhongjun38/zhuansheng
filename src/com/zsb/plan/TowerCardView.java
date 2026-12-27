@@ -43,7 +43,7 @@ final class TowerCardView extends LinearLayout {
         // contain the gloss. Mechanical badges are a separate host contract.
         final String effect = word ? "" : clean(detail);
         final String price = cost < 0 ? "—" : Integer.toString(cost);
-        accent = word ? StudyUI.MINT : modifier ? StudyUI.AMBER : 0xFFB9ACFA;
+        accent=word?StudyUI.MINT:modifier?StudyUI.AMBER:StudyUI.LAVENDER;
 
         setOrientation(VERTICAL);
         setGravity(Gravity.TOP);
@@ -56,7 +56,7 @@ final class TowerCardView extends LinearLayout {
 
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView gem = label(c, price, 14, StudyUI.TEXT, true);
+        TextView gem=label(c,price,14,StudyUI.SURFACE,true);
         gem.setGravity(Gravity.CENTER);
         gem.setIncludeFontPadding(false);
         gem.setMinWidth(dp(26));
@@ -82,6 +82,7 @@ final class TowerCardView extends LinearLayout {
         TextView title = label(c, en.isEmpty() ? "—" : en, en.length() >= 13 ? 14 : 16,
                 StudyUI.TEXT, true);
         title.setGravity(Gravity.CENTER);
+        title.setTypeface(Typeface.create("serif",Typeface.BOLD));
         title.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         title.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         // No max-lines or ellipsizing: the complete spelling is the answer
@@ -100,7 +101,7 @@ final class TowerCardView extends LinearLayout {
             TextView ribbon = label(c, tag, 10.5f, accent, true);
             ribbon.setGravity(Gravity.CENTER);
             ribbon.setPadding(dp(4), dp(3), dp(4), dp(3));
-            ribbon.setBackground(round(0xFF10262A, 6, tint(accent, 0x44)));
+            ribbon.setBackground(round(blend(StudyUI.SURFACE,accent,.085f),8,blend(StudyUI.LINE,accent,.18f)));
             LayoutParams lp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(5);
             addView(ribbon, lp);
@@ -137,15 +138,11 @@ final class TowerCardView extends LinearLayout {
     @Override public void setSelected(boolean value) {
         super.setSelected(value);
         if (!ready) return;
-        GradientDrawable face = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] {tint(accent, 0x24), 0xFF13252B, 0xFF0D1B22});
-        // The first color is blended over an opaque base, so a card is never
-        // see-through when drawn above the battle scene.
-        face.setColors(new int[] {
-                blend(0xFF172D34, accent, value ? .16f : .065f),
-                0xFF13252B, 0xFF0D1B22});
+        // Ivory card stock with restrained pigment edges; no quiz answer content.
+        GradientDrawable face=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{blend(0xFFFFFDF8,accent,value?.13f:.045f),0xFFFFFDF8,0xFFF0E8D9});
         face.setCornerRadius(dp(12));
-        face.setStroke(dp(value ? 2 : 1), value ? accent : blend(StudyUI.LINE, accent, .30f));
+        face.setStroke(dp(value?2:1),value?accent:blend(StudyUI.LINE,accent,.18f));
         setBackground(face);
         setElevation(dp(value ? 7 : 2));
         // Do not translate the view: the host may animate/drag it and uses
@@ -203,14 +200,14 @@ final class TowerCardView extends LinearLayout {
             path.lineTo(x - .43f * s, y - .22f * s);
             path.close();
             p.setStyle(Paint.Style.FILL);
-            p.setColor(blend(0xFF18323A, ink, .26f));
+            p.setColor(ink);
             c.drawPath(path, p);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(1f, .06f * s));
             p.setColor(ink);
             c.drawPath(path, p);
             p.setStrokeWidth(Math.max(1f, .035f * s));
-            p.setColor(tint(StudyUI.TEXT, 0x55));
+            p.setColor(tint(StudyUI.SURFACE,0x88));
             c.drawLine(x - .30f * s, y - .17f * s, x, y - .34f * s, p);
         }
         @Override public void setAlpha(int alpha) { p.setAlpha(alpha); invalidateSelf(); }
@@ -240,7 +237,7 @@ final class TowerCardView extends LinearLayout {
             float unit = Math.max(1f, getResources().getDisplayMetrics().density * .8f);
             panel.set(unit, unit, w - unit, h - unit);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFF0D2025);
+            p.setColor(blend(0xFFF0E7D7,ink,.08f));
             c.drawRoundRect(panel, h * .19f, h * .19f, p);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(unit);

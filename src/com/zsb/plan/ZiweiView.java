@@ -85,9 +85,7 @@ public class ZiweiView {
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public void open() {
         if (!AssetBridge.hasZiwei(act)) {
-            android.widget.Toast.makeText(act,
-                    "紫微斗数没有打进这个安装包（构建时缺 assets/ziwei）",
-                    android.widget.Toast.LENGTH_LONG).show();
+            StudyUI.feedback(act,"紫微斗数未包含本地资源。");
             return;
         }
 
@@ -100,8 +98,8 @@ public class ZiweiView {
 
         LinearLayout toolbar=new LinearLayout(act);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(12),dp(6),dp(12),dp(6));
-        toolbar.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
+        toolbar.setPadding(dp(9),dp(4),dp(9),dp(4));
+        toolbar.setBackgroundColor(StudyUI.SURFACE);
         TextView back=StudyUI.button(act,"‹",StudyUI.RAISED,StudyUI.TEXT);
         back.setTextSize(24);back.setContentDescription("返回");
         back.setOnClickListener(v->host.dismiss());
@@ -109,7 +107,7 @@ public class ZiweiView {
         LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
         identity.setPadding(dp(11),0,dp(7),0);
         identity.addView(StudyUI.eyebrow(act,"离线工具  /  传统命理·娱乐参考",StudyUI.LAVENDER));
-        identity.addView(StudyUI.text(act,"紫微斗数",18,StudyUI.TEXT,true));
+        identity.addView(StudyUI.display(act,"紫微斗数",18,StudyUI.TEXT));
         toolbar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
         toolbar.addView(StudyUI.pill(act,"本机",StudyUI.LAVENDER));
         root.addView(toolbar);
@@ -118,8 +116,9 @@ public class ZiweiView {
         root.addView(box, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        web = new WebView(act);
-        WebSettings s = web.getSettings();
+        web=new WebView(act);
+        final AtlasChrome chrome=AtlasChrome.attach(web,act,"紫微斗数",true);
+        WebSettings s=web.getSettings();
         s.setJavaScriptEnabled(true);            // 排盘全在 JS 里
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);             // 不需要 file://
@@ -236,6 +235,7 @@ public class ZiweiView {
 
         WebView chart = web;
         dlg.setOnDismissListener(d -> {
+            chrome.close();
             chart.stopLoading();
             chart.removeJavascriptInterface("ZiweiHost");
             box.removeView(chart);

@@ -1,8 +1,7 @@
 package com.zsb.plan;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.DatePickerDialog;
+import android.content.DialogInterface;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -29,7 +28,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -149,10 +147,7 @@ public class MainActivity extends Activity {
             if (open != null) expanded.addAll(open);
         }
 
-        Window w = getWindow();
-        w.setStatusBarColor(C_BG);
-        w.setNavigationBarColor(C_BG);
-        w.getDecorView().setSystemUiVisibility(0);
+        setWindowPaper(true);
 
         setContentView(buildRoot());
         updater.check(true);
@@ -179,7 +174,7 @@ public class MainActivity extends Activity {
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         content = column();
-        content.setPadding(dp(16), dp(17), dp(16), dp(28));
+        content.setPadding(dp(18),dp(13),dp(18),dp(28));
         FrameLayout document = new FrameLayout(this);
         FrameLayout.LayoutParams readingWidth = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL);
         document.addView(content, readingWidth);
@@ -201,21 +196,21 @@ public class MainActivity extends Activity {
         root.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         navBar = column();
-        navBar.setBackground(StudyUI.wash(this, StudyUI.BLUE, 0));
+        navBar.setBackgroundColor(C_BG2);
         separator(navBar, 0);
         LinearLayout items = horizontal();
-        items.setPadding(dp(4), dp(5), dp(4), dp(5));
+        items.setPadding(dp(4),dp(3),dp(4),dp(4));
         for (int i : NAV_ORDER) {
             LinearLayout item = column();
             item.setGravity(Gravity.CENTER);
             item.setPadding(dp(1), dp(3), dp(1), dp(3));
-            item.setMinimumHeight(dp(58));
+            item.setMinimumHeight(dp(56));
             item.setContentDescription(TAB_NAMES[i]);
             item.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             FrameLayout plate = new FrameLayout(this);
             SummitArt glyph = new SummitArt(this, TAB_ICONS[i], C_FG3);
             plate.addView(glyph, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-            item.addView(plate, new LinearLayout.LayoutParams(dp(41), dp(31)));
+            item.addView(plate,new LinearLayout.LayoutParams(dp(39),dp(27)));
             TextView label = text(TAB_NAMES[i], 10.5f, C_FG2, false);
             label.setGravity(Gravity.CENTER);
             label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -261,7 +256,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void setWindowPaper(boolean paper){
+        Window w=getWindow();
+        if(paper){StudyUI.applyPaperBars(w);return;}
+        w.setStatusBarColor(StudyUI.NIGHT_BG);w.setNavigationBarColor(StudyUI.NIGHT_BG);
+        int flags=w.getDecorView().getSystemUiVisibility()&~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if(android.os.Build.VERSION.SDK_INT>=26)flags&=~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(flags);
+    }
+
     private void render() {
+        setWindowPaper(tab!=TAB_GAME);
         boolean keepPosition = tab == renderedTab && (tab != 0 || idx == renderedDay);
         int generation = ++renderCount;
         int position = renderedTab == -1 ? savedScroll : keepPosition ? scroll.getScrollY() : 0;
@@ -284,8 +289,8 @@ public class MainActivity extends Activity {
             boolean selected = i == tab;
             navBtn[i].setSelected(selected);
             View plate = navBtn[i].getChildAt(0);
-            int ink = tabAccent(i);
-            plate.setBackground(selected ? StudyUI.wash(this, ink, 15) : null);
+            int ink=C_TEAL;
+            plate.setBackground(selected?roundRect(StudyUI.mix(C_BG2,ink,.12f),dp(15),0):null);
             navLabels[i].setTextColor(selected ? ink : C_FG2);
             navLabels[i].setTypeface(Typeface.create(selected ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
             navIcons[i].setTint(selected ? ink : C_FG3);
@@ -316,29 +321,26 @@ public class MainActivity extends Activity {
 
 
     private void renderAtlas() {
-        pageTitle("雅思词图", "7,298 个雅思词 · 图像与发音 · 间隔复习", false);
+        pageTitle("雅思词图","图像 · 发音 · 间隔复习",false);
         if (!AssetBridge.hasSite(this)) {
             LinearLayout unavailable = landmark("词图资源不可用", "当前安装包缺少雅思词图资源。", StudyUI.AMBER, SummitArt.ATLAS);
             content.addView(unavailable);
             return;
         }
 
-        LinearLayout introduction = StudyUI.hero(this, StudyUI.LAVENDER);
-        marginBottom(introduction, 12);
-        introduction.addView(StudyUI.eyebrow(this, "词图图书馆  /  离线资源", StudyUI.LAVENDER));
-        LinearLayout introRow = horizontal();
-        introRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout values = column();
-        values.addView(StudyUI.numeral(this, "7,298", 43, C_FG));
-        values.addView(text("核心词汇 · 一词一画", 13, C_FG2, false));
-        weighted(introRow, values);
-        introRow.addView(glyphPlate(SummitArt.ATLAS, StudyUI.LAVENDER, 72));
-        introduction.addView(introRow);
-        introduction.addView(text("按图、听音、主动回忆。词图内容和复习引擎保留原版。", 13, C_FG2, false));
+        LinearLayout introduction=StudyUI.hero(this,StudyUI.TEAL);marginBottom(introduction,11);
+        introduction.setPadding(dp(18),dp(16),dp(18),dp(16));
+        introduction.addView(StudyUI.eyebrow(this,"词图图书馆  /  离线资源",C_TEAL));
+        TextView count=StudyUI.numeral(this,"7,298",42,C_FG);
+        count.setTypeface(Typeface.create("serif",Typeface.NORMAL));count.setPadding(0,dp(5),0,0);
+        introduction.addView(count);
+        TextView headline=text("一词一画，循序记忆。",20,C_FG,true);
+        headline.setTypeface(Typeface.create("serif",Typeface.NORMAL));introduction.addView(headline);
+        TextView description=text("按图、听音、主动回忆。原版词图与复习引擎保留。",13,C_FG2,false);
+        description.setPadding(0,dp(6),0,dp(6));introduction.addView(description);
+        introduction.addView(actionButton("打开雅思词图",()->atlasView.open(),true));
         content.addView(introduction);
-        LinearLayout today = buildCheckinCard();
-        today.addView(actionButton("打开雅思词图", () -> atlasView.open(), true));
-        content.addView(today);
+        content.addView(buildCheckinCard());
 
         sectionTitle("学习入口", null);
         LinearLayout routes = card(null, null);
@@ -407,12 +409,11 @@ public class MainActivity extends Activity {
     private View destination(String title, String subtitle, Runnable action) {
         LinearLayout row = horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(64));
-        row.setPadding(dp(1),dp(8),dp(1),dp(8));
+        row.setMinimumHeight(dp(60));
+        row.setPadding(dp(1),dp(7),dp(1),dp(7));
         int accent = destinationAccent(title);
-        FrameLayout plate = glyphPlate(destinationIcon(title),accent,44);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(44),dp(44));
-        ip.rightMargin = dp(11);
+        FrameLayout plate=glyphPlate(destinationIcon(title),accent,38);
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(38),dp(38));ip.rightMargin=dp(10);
         row.addView(plate,ip);
         LinearLayout labels = column();
         labels.addView(text(title,15,C_FG,true));
@@ -430,8 +431,8 @@ public class MainActivity extends Activity {
         if (title.contains("词图") || title.contains("星空") || title.contains("雅思")) return SummitArt.ATLAS;
         if (title.contains("备份") || title.contains("数据") || title.contains("更新")) return SummitArt.DATA;
         if (title.contains("登录") || title.contains("排行榜")) return SummitArt.TOWER;
-        if (title.contains("图像") || title.contains("变换") || title.contains("运算") || title.contains("排盘"))
-            return SummitArt.PLANNER;
+        if(title.contains("图像")||title.contains("变换")||title.contains("运算"))return SummitArt.DATA;
+        if(title.contains("排盘"))return SummitArt.ATLAS;
         if (title.contains("练")) return SummitArt.PLAY;
         return SummitArt.TODAY;
     }
@@ -446,7 +447,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout glyphPlate(int icon, int accent, int size) {
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(StudyUI.wash(this,accent,Math.max(10,size/4)));
+        tile.setBackground(roundRect(StudyUI.mix(C_BG2,accent,.10f),dp(Math.max(10,size/4)),0));
         tile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         tile.addView(new SummitArt(this,icon,accent),new FrameLayout.LayoutParams(dp(size*.55f),dp(size*.55f),Gravity.CENTER));
         tile.setMinimumWidth(dp(size));tile.setMinimumHeight(dp(size));
@@ -454,11 +455,10 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout landmark(String title,String subtitle,int accent,int art) {
-        LinearLayout box=StudyUI.hero(this,accent);
-        marginBottom(box,12);
+        LinearLayout box=card(null,null);
         LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout icon=glyphPlate(art,accent,44);
-        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(44),dp(44));ip.rightMargin=dp(11);
+        FrameLayout icon=glyphPlate(art,accent,38);
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(38),dp(38));ip.rightMargin=dp(10);
         row.addView(icon,ip);
         LinearLayout labels=column();
         TextView heading=text(title,17,C_FG,true);
@@ -602,63 +602,63 @@ public class MainActivity extends Activity {
         content.addView(confirm);
     }
 
-    private View dayHeader(Plan.Day d, int done, int total, boolean confirmed) {
-        LinearLayout hero = StudyUI.hero(this, C_PURPLE);
-        marginBottom(hero, 12);
-        LinearLayout top = horizontal();
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        weighted(top, StudyUI.eyebrow(this, "计划第 " + (idx+1) + " 天", C_PURPLE));
-        TextView state=StudyUI.pill(this,confirmed?"已确认":Store.todayIso().equals(d.date)?"今日":"计划日",confirmed?C_GREEN:StudyUI.BLUE);
-        top.addView(state);
-        hero.addView(top);
+    private View dayHeader(Plan.Day d,int done,int total,boolean confirmed){
+        final int ink=C_FG,paper=C_BG;
+        final int dim=StudyUI.mix(paper,ink,.27f);
+        LinearLayout folio=column();folio.setPadding(dp(17),dp(14),dp(17),dp(14));
+        folio.setBackground(roundRect(ink,dp(19),0));marginBottom(folio,12);
+        LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView day=StudyUI.eyebrow(this,"计划第 "+(idx+1)+" 天",dim);
+        weighted(top,day);
+        TextView state=StudyUI.text(this,confirmed?"已确认":Store.todayIso().equals(d.date)?"今日":"计划日",11.5f,paper,true);
+        state.setPadding(dp(10),dp(4),dp(10),dp(4));
+        state.setBackground(roundRect(StudyUI.mix(ink,paper,.13f),dp(13),0));top.addView(state);
+        folio.addView(top);
 
         LinearLayout overview=horizontal();overview.setGravity(Gravity.CENTER_VERTICAL);
-        overview.setPadding(0,dp(11),0,dp(12));
+        overview.setPadding(0,dp(9),0,dp(8));
         LinearLayout date=column();
-        date.addView(text(displayDate(d.date)+" · 周"+d.weekday,21,C_FG,true));
-        date.addView(StudyUI.numeral(this,store.daysLeft(plan)+" 天",38,C_FG));
-        date.addView(text("待确认计划日",12,C_FG3,false));
-        weighted(overview,date);
-        View ring = progressRing(done,total,C_PURPLE);
-        overview.addView(ring,new LinearLayout.LayoutParams(dp(94),dp(94)));
-        hero.addView(overview);
+        TextView dateTitle=text(displayDate(d.date)+" · 周"+d.weekday,20,paper,true);
+        dateTitle.setTypeface(Typeface.create("serif",Typeface.NORMAL));date.addView(dateTitle);
+        TextView tally=StudyUI.numeral(this,store.daysLeft(plan)+" 天",29,paper);
+        tally.setTypeface(Typeface.create("serif",Typeface.NORMAL));date.addView(tally);
+        date.addView(text("待确认计划日",12,dim,false));weighted(overview,date);
+        View ring=progressRing(done,total,paper,StudyUI.mix(ink,paper,.21f));
+        overview.addView(ring,new LinearLayout.LayoutParams(dp(73),dp(73)));folio.addView(overview);
         LinearLayout completion=horizontal();completion.setGravity(Gravity.CENTER_VERTICAL);
-        weighted(completion,text(confirmed?"已确认完成":"当日进度",13,C_FG2,true));
-        completion.addView(text(done+" / "+total+" 项",14,C_PURPLE,true));
-        hero.addView(completion);
-        hero.addView(progress(done,total),new LinearLayout.LayoutParams(-1,dp(7)));
-        String subtitle=phaseName(d.phase);
+        weighted(completion,text(confirmed?"已确认完成":"当日进度",12,dim,true));
+        completion.addView(text(done+" / "+total+" 项",13,paper,true));folio.addView(completion);
+        LinearLayout.LayoutParams rail=new LinearLayout.LayoutParams(-1,dp(4));rail.topMargin=dp(5);rail.bottomMargin=dp(5);
+        folio.addView(progress(done,total,StudyUI.mix(ink,paper,.18f),paper),rail);
+        String phase=phaseName(d.phase);
         int examLeft=store.realDaysToExam(plan);
-        if(examLeft>0)subtitle+=(subtitle.isEmpty()?"":" · ")+"距考试 "+examLeft+" 天";
-        if(!subtitle.isEmpty()){
-            TextView phase=text(subtitle,12.5f,C_FG3,false);
-            phase.setPadding(0,dp(8),0,dp(2));hero.addView(phase);
-        }
+        if(examLeft>0)phase+=(phase.isEmpty()?"":" · ")+"距考试 "+examLeft+" 天";
+        if(!phase.isEmpty())folio.addView(text(phase,12,dim,false));
         String action=confirmed?"查看这一天":total>0&&done==total?"确认学习日":done>0?"继续学习":"开始学习";
-        hero.addView(actionButton(action,()->jumpTo(firstAction),true));
-        return hero;
+        Button open=actionButton(action,()->jumpTo(firstAction),true);
+        open.setTextColor(ink);interact(open,roundRect(paper,dp(15),0),()->jumpTo(firstAction));
+        folio.addView(open);return folio;
     }
 
-    private View progressRing(int done,int total,int accent) {
+    private View progressRing(int done,int total,int accent,int track) {
         final float ratio=total<=0?0f:Math.max(0f,Math.min(1f,done/(float)total));
-        View ring=new View(this) {
+        View ring=new View(this){
             private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(android.graphics.Canvas canvas) {
+            @Override protected void onDraw(android.graphics.Canvas canvas){
                 float dim=Math.min(getWidth(),getHeight()),r=dim*.40f,cx=getWidth()/2f,cy=getHeight()/2f;
                 if(dim<=0)return;
                 android.graphics.RectF oval=new android.graphics.RectF(cx-r,cy-r,cx+r,cy+r);
                 paint.setStyle(android.graphics.Paint.Style.STROKE);
-                paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);paint.setStrokeWidth(Math.max(2f,dim*.075f));
-                paint.setColor(C_LINE);canvas.drawCircle(cx,cy,r,paint);
+                paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);paint.setStrokeWidth(Math.max(2f,dim*.055f));
+                paint.setColor(track);canvas.drawCircle(cx,cy,r,paint);
                 if(ratio>0){paint.setColor(accent);canvas.drawArc(oval,-90,360*ratio,false,paint);}
-                paint.setStyle(android.graphics.Paint.Style.FILL);paint.setColor(C_FG);
-                paint.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));
-                paint.setTextSize(dim*.19f);paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+                paint.setStyle(android.graphics.Paint.Style.FILL);paint.setColor(accent);
+                paint.setTypeface(Typeface.create("serif",Typeface.NORMAL));
+                paint.setTextSize(dim*.21f);paint.setTextAlign(android.graphics.Paint.Align.CENTER);
                 canvas.drawText(total<=0?"—":Math.round(ratio*100)+"%",cx,cy-(paint.ascent()+paint.descent())*.5f,paint);
             }
         };
-        ring.setContentDescription("已完成 "+done+" / "+total+" 项");
-        return ring;
+        ring.setContentDescription("已完成 "+done+" / "+total+" 项");return ring;
     }
 
     private int countDone(Plan.Day day) {
@@ -712,21 +712,77 @@ public class MainActivity extends Activity {
         }
     }
     private void chooseDate(String selected) {
-        if (plan.days.isEmpty()) return;
-        Calendar now = calendarDate(selected.length() >= 10 ? selected : plan.days.get(0).date);
-        DatePickerDialog picker = new DatePickerDialog(this, (view, year, month, day) -> {
-            String iso = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, month + 1, day);
-            for (int i = 0; i < plan.days.size(); i++) {
-                if (plan.days.get(i).date.equals(iso)) {
-                    showDay(i, iso.equals(Store.todayIso()) && i == store.todayIndex(plan));
-                    return;
+        if(plan.days.isEmpty())return;
+        final java.util.Map<String,Integer> available=new java.util.LinkedHashMap<>();
+        for(int i=0;i<plan.days.size();i++)available.put(plan.days.get(i).date,i);
+        final String first=plan.days.get(0).date,last=plan.days.get(plan.days.size()-1).date;
+        final String[] chosen={available.containsKey(selected)?selected:first};
+        final Calendar month=calendarDate(chosen[0]);month.set(Calendar.DAY_OF_MONTH,1);
+        final Calendar min=calendarDate(first);min.set(Calendar.DAY_OF_MONTH,1);
+        final Calendar max=calendarDate(last);max.set(Calendar.DAY_OF_MONTH,1);
+
+        LinearLayout calendar=column();
+        TextView current=text("",15,C_TEAL,true);current.setPadding(0,0,0,dp(9));calendar.addView(current);
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView prev=StudyUI.button(this,"‹",C_BG3,C_FG);
+        prev.setContentDescription("上个月");prev.setTextSize(22);
+        TextView next=StudyUI.button(this,"›",C_BG3,C_FG);
+        next.setContentDescription("下个月");next.setTextSize(22);
+        TextView caption=text("",17,C_FG,true);caption.setGravity(Gravity.CENTER);
+        header.addView(prev,new LinearLayout.LayoutParams(dp(48),-2));
+        weighted(header,caption);header.addView(next,new LinearLayout.LayoutParams(dp(48),-2));
+        calendar.addView(header);
+        LinearLayout weekdays=horizontal();
+        weekdays.setPadding(0,dp(7),0,dp(3));
+        for(String label:new String[]{"日","一","二","三","四","五","六"}){
+            TextView t=text(label,12,C_FG3,true);t.setGravity(Gravity.CENTER);weighted(weekdays,t);
+        }
+        calendar.addView(weekdays);
+        final LinearLayout grid=column();calendar.addView(grid);
+        TextView legend=text("仅能选择有学习安排的日期。选择后点确定。",11.5f,C_FG3,false);
+        legend.setPadding(0,dp(8),0,0);calendar.addView(legend);
+        final Runnable[] redraw=new Runnable[1];
+        redraw[0]=()->{
+            int year=month.get(Calendar.YEAR),m=month.get(Calendar.MONTH);
+            caption.setText(year+" 年 "+(m+1)+" 月");
+            current.setText("已选择 · "+displayDate(chosen[0]));
+            boolean canPrev=month.compareTo(min)>0;
+            boolean canNext=month.compareTo(max)<0;
+            prev.setEnabled(canPrev);prev.setAlpha(canPrev?1f:.34f);
+            next.setEnabled(canNext);next.setAlpha(canNext?1f:.34f);
+            int start=month.get(Calendar.DAY_OF_WEEK)-Calendar.SUNDAY;
+            int days=month.getActualMaximum(Calendar.DAY_OF_MONTH);
+            grid.removeAllViews();
+            int rows=(start+days+6)/7;
+            String today=Store.todayIso();
+            for(int r=0;r<rows;r++){
+                LinearLayout row=horizontal();grid.addView(row);
+                for(int c=0;c<7;c++){
+                    int number=r*7+c-start+1;
+                    if(number<1||number>days){View pad=new View(this);row.addView(pad,new LinearLayout.LayoutParams(0,dp(44),1f));continue;}
+                    final String iso=String.format(java.util.Locale.ROOT,"%04d-%02d-%02d",year,m+1,number);
+                    boolean active=available.containsKey(iso),on=iso.equals(chosen[0]);
+                    boolean done=active&&store.isDayCommitted(iso);
+                    TextView cell=text(Integer.toString(number),14,on?C_BG:active?C_FG:C_FG3,on||iso.equals(today));
+                    cell.setGravity(Gravity.CENTER);cell.setMinHeight(dp(44));
+                    cell.setContentDescription(iso+"，"+(!active?"未安排":iso.equals(today)?"今日":done?"已确认":"学习日"));
+                    cell.setSelected(on);cell.setEnabled(active);
+                    int fill=on?C_TEAL:active&&done?StudyUI.mix(C_BG2,C_GREEN,.13f):C_BG2;
+                    if(active)interact(cell,roundRect(fill,dp(11),on?0:iso.equals(today)?C_TEAL:0),()->{chosen[0]=iso;redraw[0].run();});
+                    else {cell.setAlpha(.35f);cell.setBackground(roundRect(C_BG,dp(10),0));}
+                    LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-2,1f);
+                    size.setMargins(dp(1),dp(1),dp(1),dp(1));row.addView(cell,size);
                 }
             }
-            toast(displayDate(iso) + " 没有安排学习");
-        }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH));
-        picker.getDatePicker().setMinDate(calendarDate(plan.days.get(0).date).getTimeInMillis());
-        picker.getDatePicker().setMaxDate(calendarDate(plan.days.get(plan.days.size() - 1).date).getTimeInMillis());
-        picker.show();
+        };
+        prev.setOnClickListener(v->{if(month.compareTo(min)>0){month.add(Calendar.MONTH,-1);redraw[0].run();}});
+        next.setOnClickListener(v->{if(month.compareTo(max)<0){month.add(Calendar.MONTH,1);redraw[0].run();}});
+        redraw[0].run();
+        new AtlasDialog.Builder(this).setTitle("选择日期").setView(calendar).setAccent(C_TEAL)
+                .setNegativeButton("取消",null).setPositiveButton("确定",(dialog,which)->{
+                    Integer i=available.get(chosen[0]);
+                    if(i!=null)showDay(i,chosen[0].equals(Store.todayIso())&&i==store.todayIndex(plan));
+                }).show();
     }
 
     private Calendar calendarDate(String iso) {
@@ -794,7 +850,7 @@ public class MainActivity extends Activity {
                 : TextUtils.isEmpty(task.note) ? subject : task.note;
         LinearLayout box = card(null,null);
         int roleAccent = subjectAccent(subject);
-        box.setBackground(StudyUI.wash(this, running ? C_PURPLE : roleAccent, 17));
+        box.setBackground(roundRect(running?StudyUI.mix(C_BG2,C_TEAL,.06f):C_BG2,dp(16),running?C_TEAL:0));
         LinearLayout top = horizontal();
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout left = column();
@@ -876,7 +932,7 @@ public class MainActivity extends Activity {
         for (int i = idx - 1; i >= 0 && chapters.isEmpty(); i--) addRecallChapters(chapters, plan.days.get(i));
         if (chapters.isEmpty()) return;
         LinearLayout box = card(null, null);
-        box.setBackground(StudyUI.wash(this,C_AMBER,17));
+        box.setBackground(roundRect(C_BG2,dp(16),0));
         box.setPadding(dp(10), dp(4), dp(10), dp(8));
         disclosure(box, "recall:" + day.date, "每日必背 · " + chapters.size() + " 章", "收起每日必背", detail -> {
             detail.setPadding(dp(8), 0, dp(8), dp(6));
@@ -1004,7 +1060,7 @@ public class MainActivity extends Activity {
         LinearLayout box = landmark("学习日确认",
                 passed ? "这个学习日已计入计划进度。" : "已完成 "+done+" / "+total+" 项", passed?C_GREEN:C_AMBER, SummitArt.CHECK);
         if (passed) {
-            box.addView(actionButton("撤销完成确认", () -> new AlertDialog.Builder(this)
+            box.addView(actionButton("撤销完成确认", () -> new AtlasDialog.Builder(this)
                     .setTitle("撤销完成确认")
                     .setMessage("将 " + day.date + " 恢复为待确认？已记录的任务与用时会保留。")
                     .setNegativeButton("取消", null)
@@ -1014,7 +1070,7 @@ public class MainActivity extends Activity {
                         toast("已撤销完成确认");
                     }).show(), false));
         } else if (all) {
-            box.addView(actionButton("确认本日完成", () -> new AlertDialog.Builder(this)
+            box.addView(actionButton("确认本日完成", () -> new AtlasDialog.Builder(this)
                     .setTitle("确认学习日")
                     .setMessage("将 " + day.date + " 计入已完成的学习日。")
                     .setNegativeButton("取消", null)
@@ -1033,7 +1089,8 @@ public class MainActivity extends Activity {
     private void renderHard() {
         List<Store.WrongQuestion> questions = store.wrongQuestions();
         pageTitle("错题库", questions.size()+" 道真题 · "+store.hard.size()+" 项章节和单词",false);
-        LinearLayout pool=StudyUI.hero(this,C_PINK);marginBottom(pool,14);
+        LinearLayout pool=card(null,null);
+        pool.setPadding(dp(14),dp(11),dp(14),dp(12));
         pool.addView(StudyUI.eyebrow(this,"回顾室 / REVIEW",C_PINK));
         LinearLayout totals=horizontal();totals.setPadding(0,dp(7),0,dp(5));
         weighted(totals,metric(questions.size(),"道待重练真题",C_PINK));
@@ -1076,7 +1133,7 @@ public class MainActivity extends Activity {
             int level = hardLevel(id);
             LinearLayout box = card(name, (word ? "英语单词"
                     : chapter == null ? "复习章节" : plan.subject(chapter.subject).name) + " · 难度 " + level + " / 3");
-            box.setBackground(StudyUI.wash(this,word?StudyUI.LAVENDER:C_AMBER,17));
+            box.setBackground(roundRect(C_BG2,dp(16),0));
             if (word) {
                 box.addView(actionButton("重练单词", () -> engView.openList(Collections.singletonList(name), "重练 " + name), true));
             } else if (plan.recall.containsKey(id)) {
@@ -1118,7 +1175,7 @@ public class MainActivity extends Activity {
         String subtitle = TextUtils.isEmpty(question.subject) ? "真题练习" : subjectName(question.subject);
         String title = TextUtils.isEmpty(question.snippet) ? "真题错题" : question.snippet;
         LinearLayout box=card(title,subtitle+" · 答错 "+question.misses+" 次");
-        box.setBackground(StudyUI.wash(this,C_PINK,18));
+        box.setBackground(roundRect(C_BG2,dp(16),0));
         LinearLayout actions=horizontal();
         Button retry = actionButton("重练这道题",
                 () -> quizView.openWrong(question.id, "重练错题", this::render), true);
@@ -1164,7 +1221,8 @@ public class MainActivity extends Activity {
         LinearLayout quick=landmark("定位学习日","当前安排 · "+displayDate(next.date)+" · 第 "+(current+1)+" 天",StudyUI.BLUE,SummitArt.PLANNER);
         int confirmed=plan.days.size()-store.daysLeft(plan);
         quick.addView(text(confirmed+" / "+plan.days.size()+" 个学习日已确认",13,C_FG2,true));
-        quick.addView(progress(confirmed,plan.days.size()),new LinearLayout.LayoutParams(-1,dp(7)));
+        LinearLayout.LayoutParams bar=new LinearLayout.LayoutParams(-1,dp(4));bar.topMargin=dp(6);bar.bottomMargin=dp(10);
+        quick.addView(progress(confirmed,plan.days.size()),bar);
         LinearLayout controls = horizontal();
         weighted(controls, smallBtn("查看当前安排", () -> showDay(current, true), true));
         weighted(controls, smallBtn("选择日期", () -> chooseDate(next.date), true));
@@ -1212,7 +1270,7 @@ public class MainActivity extends Activity {
         int accent=done?C_GREEN:current?StudyUI.BLUE:overdue?C_AMBER:C_FG3;
         TextView dayTile=StudyUI.numeral(this,day.date.length()>=10?day.date.substring(8,10):"—",21,accent);
         dayTile.setGravity(Gravity.CENTER);
-        dayTile.setBackground(StudyUI.wash(this,accent,12));
+        dayTile.setBackground(roundRect(StudyUI.mix(C_BG2,accent,.10f),dp(12),0));
         dayTile.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams tileSize=new LinearLayout.LayoutParams(dp(42),dp(44));tileSize.rightMargin=dp(10);
         row.addView(dayTile,tileSize);
@@ -1237,7 +1295,7 @@ public class MainActivity extends Activity {
         TextView chip = smallBtn(label, action, true);
         chip.setTextColor(selected ? C_BG : C_FG2);
         chip.setSelected(selected);
-        if (selected) interact(chip, roundRect(C_PURPLE, dp(12), 0), action);
+        if(selected)interact(chip,roundRect(C_FG,dp(18),0),action);
         weighted(filters, chip);
     }
     private void renderStats() {
@@ -1295,7 +1353,7 @@ public class MainActivity extends Activity {
         String skipped = updater.skippedVersion();
         if (skipped != null) {
             separator(settings, 0);
-            settings.addView(destination("恢复更新提示", "此前跳过 v" + skipped, () -> new AlertDialog.Builder(this)
+            settings.addView(destination("恢复更新提示", "此前跳过 v" + skipped, () -> new AtlasDialog.Builder(this)
                     .setTitle("恢复更新提示")
                     .setMessage("恢复后会重新提示 v" + skipped + " 及之后的版本。")
                     .setNegativeButton("取消", null)
@@ -1358,37 +1416,14 @@ public class MainActivity extends Activity {
     }
 
     private void toolPicker() {
-        android.app.Dialog sheet=new android.app.Dialog(this);
-        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        sheet.setCanceledOnTouchOutside(true);
-        LinearLayout panel=column();
-        panel.setBackground(StudyUI.round(this,C_BG2,24,C_LINE));
-        panel.setPadding(dp(14),dp(14),dp(14),dp(12));
-
-        LinearLayout headline=horizontal();headline.setGravity(Gravity.CENTER_VERTICAL);
-        weighted(headline,StudyUI.text(this,"学习工具",22,C_FG,true));
-        headline.addView(StudyUI.pill(this,"快速入口",StudyUI.BLUE));
-        panel.addView(headline);
+        final AtlasDialog[] sheet=new AtlasDialog[1];
+        LinearLayout hub=column();
         TextView note=text("查教材、练英语、探索数学图形",13,C_FG2,false);
-        note.setPadding(0,dp(5),0,dp(10));panel.addView(note);
-
-        ScrollView scroller=new ScrollView(this);
-        scroller.setClipToPadding(false);scroller.setVerticalScrollBarEnabled(true);
-        LinearLayout hub=column();hub.addView(buildToolList(sheet::dismiss));
-        scroller.addView(hub,new ScrollView.LayoutParams(-1,-2));
-        panel.addView(scroller,new LinearLayout.LayoutParams(-1,0,1f));
-        TextView close=StudyUI.button(this,"关闭",C_BG3,C_FG);
-        close.setOnClickListener(v->sheet.dismiss());panel.addView(close,new LinearLayout.LayoutParams(-1,-2));
-
-        sheet.setContentView(panel);sheet.show();
-        Window window=sheet.getWindow();
-        if(window!=null){
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
-            int width=Math.min(dp(460),Math.max(dp(180),dm.widthPixels-dp(26)));
-            int height=Math.min(dp(620),Math.max(dp(180),dm.heightPixels-dp(96)));
-            window.setLayout(width,height);
-        }
+        note.setPadding(0,0,0,dp(8));hub.addView(note);
+        hub.addView(buildToolList(()->{if(sheet[0]!=null)sheet[0].dismiss();}));
+        sheet[0]=new AtlasDialog.Builder(this).setTitle("学习工具").setAccent(C_TEAL)
+                .setView(hub).setNegativeButton("关闭",null).create();
+        sheet[0].show();
     }
 
     private void openTool(int tool) {
@@ -1417,7 +1452,7 @@ public class MainActivity extends Activity {
             login.show();
             return;
         }
-        new AlertDialog.Builder(this).setTitle(account.username)
+        new AtlasDialog.Builder(this).setTitle(account.username).setAccent(C_TEAL)
                 .setMessage("退出登录会暂停云端同步。本地学习进度会保留。")
                 .setNegativeButton("关闭", null)
                 .setPositiveButton("退出登录", (dialog, which) -> {
@@ -1434,7 +1469,7 @@ public class MainActivity extends Activity {
             toast("无法生成进度码");
             return;
         }
-        new AlertDialog.Builder(this).setTitle("导出备份")
+        new AtlasDialog.Builder(this).setTitle("导出备份")
                 .setMessage("复制后，将备份保存在你可以找回的位置。换机或重装后可从「导入备份」恢复。")
                 .setPositiveButton("复制进度码", (dialog, which) -> copyBackup("zsb-progress", code, "进度码已复制"))
                 .setNeutralButton("复制 JSON", (dialog, which) -> copyBackup("zsb-backup", json, "完整备份已复制"))
@@ -1456,19 +1491,21 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setBackground(StudyUI.field(this));input.setPadding(dp(14),dp(10),dp(14),dp(10));
         input.setMinLines(4);
-        FrameLayout field = new FrameLayout(this);
-        field.setPadding(dp(20), 0, dp(20), 0);
-        field.addView(input, new FrameLayout.LayoutParams(-1, -2));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("导入备份")
+        LinearLayout field=column();
+        field.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        TextView error=text("",12.5f,C_PINK,true);
+        error.setPadding(0,dp(8),0,0);error.setVisibility(View.GONE);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);field.addView(error);
+        AtlasDialog dialog=new AtlasDialog.Builder(this).setTitle("导入备份").setDestructive(true)
                 .setMessage("导入会覆盖当前的学习进度。")
                 .setView(field)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("导入", null)
                 .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.setOnShowListener(ignored -> dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String incoming = input.getText().toString().trim();
             if (incoming.isEmpty()) {
-                input.setError("请粘贴备份内容");
+                error.setText("请粘贴备份内容");error.setVisibility(View.VISIBLE);input.requestFocus();
                 return;
             }
             String decoded = ProgressCode.decode(incoming);
@@ -1484,7 +1521,7 @@ public class MainActivity extends Activity {
                 render();
                 toast("已导入 " + replies + " 条完成记录");
             } catch (Exception e) {
-                input.setError("备份无效，请检查内容后再试");
+                error.setText("备份无效，请检查内容后再试");error.setVisibility(View.VISIBLE);input.requestFocus();
             }
         }));
         dialog.show();
@@ -1504,7 +1541,7 @@ public class MainActivity extends Activity {
     }
 
     private void resetProgress() {
-        new AlertDialog.Builder(this).setTitle("清空学习进度")
+        new AtlasDialog.Builder(this).setTitle("清空学习进度").setDestructive(true)
                 .setMessage("清空本机学习计划的勾选、默写和计时后无法撤销。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空进度", (dialog, which) -> {
@@ -1548,12 +1585,12 @@ public class MainActivity extends Activity {
 
     private String pageKicker() {
         switch(tab) {
-            case 1:return "03 / 回顾室";
-            case 2:return "02 / 日程档案";
-            case 3:return "04 / 词图图书馆";
-            case 4:return "05 / 词汇塔";
-            case 5:return "06 / 学习档案";
-            default:return "01 / 今日工作台";
+            case 1:return "03  ·  回顾与巩固";
+            case 2:return "02  ·  学习日历";
+            case 3:return "04  ·  词图图书馆";
+            case 4:return "05  ·  词汇塔";
+            case 5:return "06  ·  个人学习档案";
+            default:return "01  ·  今日工作台";
         }
     }
 
@@ -1581,7 +1618,7 @@ public class MainActivity extends Activity {
 
     private void pageTitle(String title, String detail, boolean showBrand) {
         LinearLayout header = column();
-        marginBottom(header,16);
+        marginBottom(header,13);
         if (showBrand) {
             LinearLayout brand = horizontal();
             brand.setGravity(Gravity.CENTER_VERTICAL);
@@ -1596,11 +1633,10 @@ public class MainActivity extends Activity {
             brand.addView(tools);
             header.addView(brand);
         }
-        TextView chapter=StudyUI.eyebrow(this,pageKicker(),tabAccent(tab));
-        chapter.setPadding(0,dp(showBrand?6:4),0,0);
-        header.addView(chapter);
-        TextView name=text(title,33,C_FG,true);
-        name.setPadding(0,dp(3),0,0);
+        TextView chapter=StudyUI.eyebrow(this,pageKicker(),C_TEAL);
+        chapter.setPadding(0,dp(showBrand?7:3),0,0);header.addView(chapter);
+        TextView name=text(title,32,C_FG,true);
+        name.setTypeface(Typeface.create("serif",Typeface.NORMAL));name.setPadding(0,dp(2),0,0);
         if (android.os.Build.VERSION.SDK_INT >= 28) name.setAccessibilityHeading(true);
         header.addView(name);
         if (detail != null) {
@@ -1616,10 +1652,10 @@ public class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(1), dp(2), dp(1), dp(7));
         View rule=new View(this);
-        rule.setBackground(roundRect(tabAccent(tab),dp(2),0));
-        LinearLayout.LayoutParams ruleSize=new LinearLayout.LayoutParams(dp(4),dp(19));ruleSize.rightMargin=dp(8);
+        rule.setBackground(roundRect(tabAccent(tab),dp(4),0));
+        LinearLayout.LayoutParams ruleSize=new LinearLayout.LayoutParams(dp(6),dp(6));ruleSize.rightMargin=dp(8);
         header.addView(rule,ruleSize);
-        TextView heading=text(title,18,C_FG,true);
+        TextView heading=text(title,19,C_FG,true);heading.setTypeface(Typeface.create("serif",Typeface.NORMAL));
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         weighted(header, heading);
         if (detail != null) header.addView(text(detail, 12, C_FG3, false));
@@ -1628,9 +1664,9 @@ public class MainActivity extends Activity {
 
     private LinearLayout card(String title, String sub) {
         LinearLayout box = column();
-        box.setBackground(StudyUI.wash(this,tabAccent(tab),17));
-        box.setPadding(dp(14),dp(13),dp(14),dp(14));
-        marginBottom(box,12);
+        box.setBackground(roundRect(C_BG2,dp(16),0));
+        box.setPadding(dp(14),dp(12),dp(14),dp(13));
+        marginBottom(box,11);
         if (title != null) {
             TextView heading = text(title, 16, C_FG, true);
             if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
@@ -1653,7 +1689,7 @@ public class MainActivity extends Activity {
     }
 
     private void interact(View target, GradientDrawable background, Runnable action) {
-        target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3586E4BE), background,
+        target.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24406E66), background,
                 roundRect(Color.WHITE, dp(12), 0)));
         target.setFocusable(true);
         target.setOnClickListener(v -> action.run());
@@ -1667,13 +1703,14 @@ public class MainActivity extends Activity {
         return view;
     }
 
-    private View progress(int complete, int total) {
-        FrameLayout track = new FrameLayout(this);
-        track.setBackground(roundRect(C_LINE, dp(4), 0));
-        if (total > 0 && complete > 0) {
-            View meter = new View(this);
-            GradientDrawable progressFill=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{StudyUI.TEAL,tabAccent(tab)});
-            progressFill.setCornerRadius(dp(4));meter.setBackground(progressFill);
+    private View progress(int complete,int total){return progress(complete,total,C_LINE,C_TEAL);}
+
+    private View progress(int complete,int total,int trackColor,int fill){
+        FrameLayout track=new FrameLayout(this);
+        track.setBackground(roundRect(trackColor,dp(4),0));
+        if(total>0&&complete>0){
+            View meter=new View(this);
+            meter.setBackground(roundRect(fill,dp(4),0));
             track.addView(meter, new FrameLayout.LayoutParams(0, -1));
             track.addOnLayoutChangeListener((v, left, top, right, bottom, oldL, oldT, oldR, oldB) -> {
                 int width = Math.round((right - left) * Math.min(complete, total) / (float) total);
@@ -1739,7 +1776,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.rightMargin = dp(4);
         button.setLayoutParams(lp);
-        GradientDrawable bg = roundRect(enabled ? C_BG2 : C_BG, dp(12), enabled ? C_LINE : 0);
+        GradientDrawable bg=roundRect(enabled?C_BG2:C_BG,dp(18),enabled?C_LINE:0);
         if (enabled) interact(button, bg, action);
         else {
             button.setBackground(bg);
@@ -1752,7 +1789,7 @@ public class MainActivity extends Activity {
         TextView view=smallBtn(label,action,true);
         int accent="记不住".equals(label)?C_PINK:"记住了".equals(label)?C_GREEN:C_AMBER;
         view.setTextColor(accent);
-        interact(view,StudyUI.wash(this,accent,12),action);
+        interact(view,roundRect(StudyUI.mix(C_BG2,accent,.10f),dp(14),0),action);
         return view;
     }
 
@@ -1773,7 +1810,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(6);
         button.setLayoutParams(lp);
-        GradientDrawable bg=roundRect(primary ? C_PURPLE : C_BG3,dp(14),primary?0:C_LINE);
+        GradientDrawable bg=roundRect(primary?C_TEAL:C_BG3,dp(15),0);
         if (action != null) interact(button, bg, action);
         else button.setBackground(bg);
         return button;
@@ -1884,6 +1921,6 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        StudyUI.feedback(this,s);
     }
 }

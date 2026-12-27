@@ -62,8 +62,10 @@ public class BookView {
     private static final int C_FG2 = StudyUI.SECONDARY;
     private static final int C_FG3 = StudyUI.MUTED;
     private static final int C_PURPLE = StudyUI.MINT;
-    private static final int C_SEPIA = 0xFFF2E9D8;
+    private static final int C_SEPIA = 0xFFFFFCF3;
     private static final int C_SEPIA_FG = 0xFF2A2418;
+    private static final int C_NIGHT = 0xFF1D2330;
+    private static final int C_NIGHT_FG = 0xFFF4E9D6;
 
     private final Activity act;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -94,7 +96,7 @@ public class BookView {
     private int pageNow = 0;
     private boolean imageMode = false;
     private float fontSize = 16f;
-    private boolean sepia = false;
+    private boolean sepia = true;
     private Bitmap bmp;
     private boolean rendering = false;
     private int pendingRender = -1;
@@ -190,7 +192,7 @@ public class BookView {
         final LinearLayout reading = new LinearLayout(act);
         reading.setGravity(Gravity.CENTER_VERTICAL);
         reading.setPadding(dp(16), dp(4), dp(16), dp(8));
-        TextView mode = StudyUI.eyebrow(act, "阅读工作台 · 文字与原页同步", C_PURPLE);
+        TextView mode = StudyUI.eyebrow(act, "阅读图书馆  /  文字与原页同步", C_PURPLE);
         reading.addView(mode, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         themeBtn = miniBtn(sepia ? "夜色" : "纸色", this::togglePaper);
         reading.addView(themeBtn);
@@ -200,13 +202,13 @@ public class BookView {
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setPadding(dp(12), 0, dp(12), dp(8));
 
-        pageLabel = StudyUI.text(act, "", 13, C_FG2, false);
-        pageLabel.setPadding(dp(4), 0, dp(4), 0);
+        pageLabel = StudyUI.text(act, "", 14, C_FG, true);
+        pageLabel.setPadding(dp(10), 0, dp(7), 0);
         pageLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         pageLabel.setMinHeight(dp(48));
         pageLabel.setGravity(Gravity.CENTER_VERTICAL);
         pageLabel.setFocusable(true);
-        pageLabel.setBackground(StudyUI.touch(act, C_BG2, 12, StudyUI.LINE));
+        pageLabel.setBackground(StudyUI.touch(act, C_BG2, 10, StudyUI.LINE));
         pageLabel.setOnClickListener(v -> askPage());
         pageLabel.setContentDescription("当前页码，点按跳页");
         tools.addView(pageLabel, new LinearLayout.LayoutParams(0,
@@ -225,16 +227,22 @@ public class BookView {
         stage.setLayoutParams(slp);
 
         scroller = new ScrollView(act);
-        scroller.setBackgroundColor(sepia ? C_SEPIA : C_BG);
+        scroller.setBackgroundColor(sepia ? C_BG : C_NIGHT);
         scroller.setFillViewport(true);
+        scroller.setClipToPadding(false);
 
         body = new TextView(act);
-        body.setTextColor(sepia ? C_SEPIA_FG : C_FG);
+        body.setTextColor(sepia ? C_SEPIA_FG : C_NIGHT_FG);
         body.setTextSize(fontSize);
-        body.setLineSpacing(dp(8), 1.06f);
-        body.setPadding(dp(22), dp(20), dp(22), dp(36));
+        body.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        body.setLineSpacing(dp(7), 1.12f);
+        body.setPadding(dp(21), dp(25), dp(21), dp(34));
+        body.setBackground(StudyUI.round(act, sepia ? C_SEPIA : C_NIGHT, 6, sepia ? StudyUI.LINE : 0));
         body.setTextIsSelectable(true);
-        scroller.addView(body);
+        ScrollView.LayoutParams pageSize = new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pageSize.setMargins(dp(12),dp(4),dp(12),dp(12));
+        scroller.addView(body,pageSize);
         stage.addView(scroller, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -264,6 +272,8 @@ public class BookView {
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottom.setPadding(dp(12), dp(7), dp(12), dp(8));
         bottom.setBackgroundColor(C_BG2);
+        View rule = new View(act); rule.setBackgroundColor(StudyUI.LINE);
+        root.addView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(1)));
 
         bottom.addView(miniBtn("上一页", new Runnable() {
             public void run() { step(-1); }
@@ -327,7 +337,8 @@ public class BookView {
         if (imageMode) return;
         sepia = !sepia;
         themeBtn.setText(sepia ? "夜色" : "纸色");
-        scroller.setBackgroundColor(sepia ? C_SEPIA : C_BG);
+        scroller.setBackgroundColor(sepia ? C_BG : C_NIGHT);
+        body.setBackground(StudyUI.round(act, sepia ? C_SEPIA : C_NIGHT, 6, sepia ? StudyUI.LINE : 0));
         showText(pageNow);
     }
 
@@ -345,8 +356,17 @@ public class BookView {
         LinearLayout card = StudyUI.panel(act);
         card.addView(StudyUI.text(act, "输入页码（1 - " + pageCount + "）", 14, C_FG2, false));
         card.addView(input);
-        android.app.AlertDialog jump = new android.app.AlertDialog.Builder(act)
-                .setTitle("跳转到页").setView(card)
+        TextView error = StudyUI.text(act, "", 13, StudyUI.PINK, true);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        error.setPadding(0,dp(6),0,0);error.setVisibility(View.GONE);card.addView(error);
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence v,int start,int count,int after) {}
+            public void onTextChanged(CharSequence v,int start,int before,int count) { error.setVisibility(View.GONE); }
+            public void afterTextChanged(android.text.Editable v) {}
+        });
+        AtlasDialog jump = new AtlasDialog.Builder(act)
+                .setTitle("跳转到页").setMessage("在原文与原图之间同步跳到同一页。")
+                .setAccent(C_PURPLE).setView(card)
                 .setNegativeButton("取消", null).setPositiveButton("前往", null).create();
         jump.setOnShowListener(d -> jump.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                 .setOnClickListener(v -> {
@@ -354,7 +374,8 @@ public class BookView {
                     try { page = Integer.parseInt(input.getText().toString().trim()); }
                     catch (NumberFormatException e) { page = 0; }
                     if (page < 1 || page > pageCount) {
-                        input.setError("页码必须在 1 - " + pageCount + " 之间"); return;
+                        error.setText("页码必须在 1 - " + pageCount + " 之间");
+                        error.setVisibility(View.VISIBLE); return;
                     }
                     jump.dismiss();
                     gotoPage(page, true);
@@ -410,9 +431,9 @@ public class BookView {
         String t = curPages.get(p - 1);
         if (t == null || t.trim().isEmpty()) {
             body.setText("（本页无可提取文字，点「看原图」查看）");
-            body.setTextColor(sepia ? C_SEPIA_FG : C_FG3);
+            body.setTextColor(sepia ? C_SEPIA_FG : C_NIGHT_FG);
         } else {
-            body.setTextColor(sepia ? C_SEPIA_FG : C_FG);
+            body.setTextColor(sepia ? C_SEPIA_FG : C_NIGHT_FG);
             // 标题行（很短且不带标点）加粗放大，方便扫读
             body.setText(buildStyled(t));
         }

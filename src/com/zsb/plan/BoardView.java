@@ -85,10 +85,19 @@ public class BoardView {
         root.setBackgroundColor(C_BG);
 
         root.addView(StudyUI.header(act, "词汇塔排行", () -> dlg.dismiss()));
-        LinearLayout intro = StudyUI.hero(act, StudyUI.AMBER);
-        intro.addView(StudyUI.eyebrow(act, "远征榜 · 主动分享", C_AMBER));
-        intro.addView(StudyUI.text(act, "让每一次攀登有迹可循", 20, C_FG, true));
-        intro.addView(StudyUI.text(act, "只有点上传才会公开这份进度。", 13, C_FG2, false));
+        LinearLayout intro = new LinearLayout(act);intro.setGravity(Gravity.CENTER_VERTICAL);
+        intro.setPadding(dp(3),dp(8),dp(3),dp(7));
+        LinearLayout identity = new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
+        identity.addView(StudyUI.eyebrow(act, "远征榜  /  主动分享", C_AMBER));
+        TextView masthead=StudyUI.text(act,"让每一次攀登有迹可循",23,C_FG,true);
+        masthead.setTypeface(Typeface.create("serif",Typeface.BOLD));identity.addView(masthead);
+        identity.addView(StudyUI.text(act,"只有点上传才会公开这份进度。",13,C_FG2,false));
+        intro.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        SummitArt seal = new SummitArt(act,SummitArt.TOWER,C_AMBER);
+        seal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        seal.setBackground(StudyUI.round(act,C_BG2,30,StudyUI.LINE));
+        LinearLayout.LayoutParams sealSize=new LinearLayout.LayoutParams(dp(60),dp(60));sealSize.leftMargin=dp(12);
+        intro.addView(seal,sealSize);
         LinearLayout.LayoutParams banner = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         banner.setMargins(dp(18), dp(5), dp(18), dp(8));
@@ -331,6 +340,7 @@ public class BoardView {
         listBox.removeAllViews();
         GStore mine = new GStore(act);
         LinearLayout personal = StudyUI.panel(act);
+        personal.setBackground(StudyUI.round(act,C_BG2,15,StudyUI.LINE));
         personal.addView(StudyUI.eyebrow(act, "我的远征 · 本机", C_TEAL));
         LinearLayout metrics = new LinearLayout(act);
         metrics.addView(metric("当前层", String.valueOf(mine.floorNo()), C_FG),
@@ -354,8 +364,14 @@ public class BoardView {
             empty.setTextSize(13);
             empty.setTextColor(C_FG3);
             empty.setLineSpacing(dp(4), 1f);
-            empty.setPadding(dp(2), dp(16), dp(2), dp(4));
-            listBox.addView(empty);
+            empty.setPadding(dp(0), dp(10), dp(0), dp(7));
+            LinearLayout blank = StudyUI.panel(act);
+            blank.setBackground(StudyUI.round(act,C_BG2,15,StudyUI.LINE));
+            TextView headline=StudyUI.text(act,"榜单尚未留名",22,C_FG,true);
+            headline.setTypeface(Typeface.create("serif",Typeface.BOLD));blank.addView(headline);
+            blank.addView(empty);LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.topMargin=dp(12);listBox.addView(blank,blp);
             return;
         }
 
@@ -388,7 +404,7 @@ public class BoardView {
         LinearLayout col = new LinearLayout(act);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(StudyUI.text(act, label, 12, C_FG2, false));
-        col.addView(StudyUI.text(act, number, 23, tint, true));
+        col.addView(StudyUI.numeral(act, number, 25, tint));
         return col;
     }
 
@@ -411,13 +427,15 @@ public class BoardView {
         // 名次。前三名给颜色，其余用灰。
         TextView rk = new TextView(act);
         rk.setText(String.valueOf(rank));
-        rk.setTextSize(15);
-        rk.setMinHeight(dp(36));
-        rk.setBackground(StudyUI.round(act, StudyUI.RAISED, 10, StudyUI.LINE));
+        rk.setTextSize(17);
+        rk.setMinHeight(dp(40));
+        int rankTone = rank == 1 ? C_AMBER : rank == 2 ? C_TEAL : rank == 3 ? StudyUI.PEACH : C_FG3;
+        rk.setBackground(StudyUI.round(act, StudyUI.mix(C_BG,rankTone,.08f),20,
+                rank <= 3 ? rankTone : StudyUI.LINE));
         rk.setGravity(Gravity.CENTER);
         rk.setTypeface(Typeface.DEFAULT_BOLD);
-        rk.setTextColor(rank == 1 ? C_AMBER : rank == 2 ? C_FG2 : rank == 3 ? StudyUI.PEACH : C_FG3);
-        row.addView(rk, new LinearLayout.LayoutParams(dp(26),
+        rk.setTextColor(rankTone);
+        row.addView(rk, new LinearLayout.LayoutParams(dp(40),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 名字 + 明细
@@ -476,8 +494,8 @@ public class BoardView {
         // 主数字 = 今日通关节点数（排序主键，得让它最醒目）
         TextView sc = new TextView(act);
         sc.setText(String.valueOf(nodes));
-        sc.setTextSize(17);
-        sc.setTypeface(Typeface.DEFAULT_BOLD);
+        sc.setTextSize(23);
+        sc.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));
         sc.setTextColor(isMe ? C_TEAL : C_FG);
         LinearLayout score = new LinearLayout(act);
         score.setOrientation(LinearLayout.VERTICAL);

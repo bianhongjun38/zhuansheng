@@ -1,6 +1,5 @@
 package com.zsb.plan;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -25,7 +24,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
+
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -43,7 +42,8 @@ public final class DeckBattleView extends LinearLayout {
     private final DeckSession session;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<Runnable> callbacks = new ArrayList<>();
-    private final List<View> hiddenCards = new ArrayList<>();
+    private final List<View> hiddenCards=new ArrayList<>();
+    private final Set<Long> incomingVisual=new HashSet<>();
     private final List<String> combatLog = new ArrayList<>();
     private final Map<Long, View> handViews = new HashMap<>();
     private FrameLayout table, motion;
@@ -54,7 +54,8 @@ public final class DeckBattleView extends LinearLayout {
             strengthLabel, energyLabel, turnLabel, feedback, handLabel, drawButton,
             discardButton, exhaustButton, powerButton, selectInfo, playButton, cancelButton, endButton, logButton;
     private ProgressBar enemyBar, playerBar;
-    private GSprite sprite;
+    private GSprite sprite,heroSprite;
+    private EnergySeal energySeal;
     private DeckHandView hand;
     private ScrollView arenaScroll;
     private long selectedId;
@@ -63,7 +64,7 @@ public final class DeckBattleView extends LinearLayout {
     private View dragSource;
     private ImageView dragGhost;
     private Runnable dragArm;
-    private AlertDialog openDialog;
+    private AtlasDialog openDialog;
     private Runnable onFinish;
     private String lastLine = "从手牌选择战术，直接施放。";
 
@@ -85,7 +86,7 @@ public final class DeckBattleView extends LinearLayout {
         table = new FrameLayout(c);
         addView(table,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT));
         LinearLayout shell = column();
-        shell.setPadding(dp(10),dp(6),dp(10),dp(6));
+        shell.setPadding(dp(14),dp(6),dp(14),dp(8));
         table.addView(shell,new FrameLayout.LayoutParams(-1,-1));
 
         arenaScroll = new ScrollView(c);
@@ -96,36 +97,47 @@ public final class DeckBattleView extends LinearLayout {
         arenaScroll.addView(battlefield,new ScrollView.LayoutParams(-1,-2));
 
         LinearLayout header = row();
-        TextView title = label("词汇塔 · 战斗",17,StudyUI.TEXT,true);
-        header.addView(title,new LayoutParams(0,-2,1f));
-        turnLabel = label("",13,StudyUI.MINT,true);
+        LinearLayout identity=column();
+        TextView eyebrow=StudyUI.eyebrow(c,"TOWER / 战术牌局",StudyUI.PEACH);
+        identity.addView(eyebrow);
+        TextView title=label("交锋",23,StudyUI.TEXT,true);
+        title.setTypeface(Typeface.create("serif",Typeface.BOLD));
+        title.setContentDescription("词汇塔 · 战斗");
+        identity.addView(title);
+        header.addView(identity,new LayoutParams(0,-2,1f));
+        turnLabel=StudyUI.pill(c,"",StudyUI.PEACH);
         header.addView(turnLabel);
         battlefield.addView(header,new LayoutParams(-1,-2));
 
         FrameLayout scene = new FrameLayout(c);
-        scene.setBackground(round(0xFF101F25,16,0xFF37505A,1));
+        scene.setBackground(round(StudyUI.NIGHT_BG,17,StudyUI.NIGHT_LINE,1));
+        scene.setClipToOutline(true);
         scene.addView(new ArenaPaint(c),new FrameLayout.LayoutParams(-1,-1));
         LinearLayout actors = row();
         actors.setGravity(Gravity.CENTER_VERTICAL);
-        actors.setPadding(dp(7),dp(6),dp(7),dp(6));
+        actors.setPadding(dp(7),dp(12),dp(7),dp(10));
         scene.addView(actors,new FrameLayout.LayoutParams(-1,-2));
 
         playerTarget = actorTarget("我方",StudyUI.TEAL);
         playerTarget.setOnClickListener(v -> castSelected(DeckBattle.SELF));
-        TextView who = label("校准者",16,StudyUI.TEXT,true);
+        TextView who=label("校准者",15,StudyUI.NIGHT_TEXT,true);
+        who.setTypeface(Typeface.create("serif",Typeface.BOLD));
         who.setGravity(Gravity.CENTER);
         playerTarget.addView(who);
-        PlayerMark mark = new PlayerMark(c);
-        playerTarget.addView(mark,new LayoutParams(-1,dp(76)));
-        playerHp=label("",12.5f,StudyUI.TEXT,true);
+        heroSprite=new GSprite(c);
+        heroSprite.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        heroSprite.load("hero");
+        final int spriteHeight=getResources().getDisplayMetrics().heightPixels<dp(660)?dp(81):dp(99);
+        playerTarget.addView(heroSprite,new LayoutParams(-1,spriteHeight));
+        playerHp=StudyUI.numeral(c,"",14,StudyUI.NIGHT_TEXT);
         playerHp.setGravity(Gravity.CENTER);
         playerTarget.addView(playerHp);
-        playerBar = bar(StudyUI.MINT);
+        playerBar=bar(StudyUI.SAGE_LIGHT);
         playerTarget.addView(playerBar,new LayoutParams(-1,dp(5)));
-        playerArmor=label("",12,StudyUI.TEAL,true);
+        playerArmor=label("",11.5f,StudyUI.SAGE_LIGHT,true);
         playerArmor.setGravity(Gravity.CENTER);
         playerTarget.addView(playerArmor);
-        strengthLabel=label("",11,StudyUI.SECONDARY,false);
+        strengthLabel=label("",10.5f,StudyUI.NIGHT_MUTED,false);
         strengthLabel.setGravity(Gravity.CENTER);
         playerTarget.addView(strengthLabel);
         LayoutParams left=new LayoutParams(0,-2,1f);
@@ -134,21 +146,22 @@ public final class DeckBattleView extends LinearLayout {
 
         enemyTarget=actorTarget("敌方",StudyUI.PEACH);
         enemyTarget.setOnClickListener(v -> castSelected(DeckBattle.ENEMY));
-        enemyName=label("",16,StudyUI.TEXT,true);
+        enemyName=label("",15,StudyUI.NIGHT_TEXT,true);
+        enemyName.setTypeface(Typeface.create("serif",Typeface.BOLD));
         enemyName.setGravity(Gravity.CENTER);
         enemyTarget.addView(enemyName);
         sprite=new GSprite(c);
         sprite.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        enemyTarget.addView(sprite,new LayoutParams(-1,dp(76)));
-        enemyHp=label("",12.5f,StudyUI.TEXT,true);
+        enemyTarget.addView(sprite,new LayoutParams(-1,spriteHeight));
+        enemyHp=StudyUI.numeral(c,"",14,StudyUI.NIGHT_TEXT);
         enemyHp.setGravity(Gravity.CENTER);
         enemyTarget.addView(enemyHp);
-        enemyBar=bar(StudyUI.PEACH);
+        enemyBar=bar(StudyUI.GOLD);
         enemyTarget.addView(enemyBar,new LayoutParams(-1,dp(5)));
-        enemyArmor=label("",12,StudyUI.TEAL,true);
+        enemyArmor=label("",11.5f,StudyUI.SAGE_LIGHT,true);
         enemyArmor.setGravity(Gravity.CENTER);
         enemyTarget.addView(enemyArmor);
-        enemyIntent=label("",11,StudyUI.AMBER,true);
+        enemyIntent=label("",11,StudyUI.GOLD,true);
         enemyIntent.setGravity(Gravity.CENTER);
         enemyTarget.addView(enemyIntent);
         actors.addView(enemyTarget,new LayoutParams(0,-2,1f));
@@ -165,7 +178,7 @@ public final class DeckBattleView extends LinearLayout {
         feedback.setPadding(dp(2),dp(5),dp(4),dp(5));
         feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         report.addView(feedback,new LayoutParams(0,-2,1f));
-        logButton=button("战报",StudyUI.RAISED,StudyUI.TEXT, this::showLog);
+        logButton=button("战报",StudyUI.RAISED,StudyUI.TEXT,this::showLog);
         report.addView(logButton,new LayoutParams(-2,-2));
         battlefield.addView(report,new LayoutParams(-1,-2));
 
@@ -176,18 +189,21 @@ public final class DeckBattleView extends LinearLayout {
         shell.addView(handArea,new LayoutParams(-1,-2));
         LinearLayout meter=row();
         meter.setGravity(Gravity.CENTER_VERTICAL);
-        energyLabel=label("",16,StudyUI.MINT,true);
-        meter.addView(energyLabel,new LayoutParams(0,-2,1f));
+        energyLabel=StudyUI.numeral(c,"",16,StudyUI.PEACH);
+        meter.addView(energyLabel);
+        energySeal=new EnergySeal(c);
+        LayoutParams sealSize=new LayoutParams(dp(70),dp(23));sealSize.leftMargin=dp(6);meter.addView(energySeal,sealSize);
+        View spacer=new View(c);meter.addView(spacer,new LayoutParams(0,1,1f));
         handLabel=label("",12,StudyUI.SECONDARY,true);
         meter.addView(handLabel);
         handArea.addView(meter,new LayoutParams(-1,-2));
 
         LinearLayout piles=row();
         piles.setGravity(Gravity.CENTER_VERTICAL);
-        drawButton=pile(piles, "抽牌堆",StudyUI.MINT, ()->showPile("抽牌堆","抽牌堆为空时，会从实际弃牌堆洗牌。",session.battle().drawPile()));
+        drawButton=pile(piles,"抽牌堆",StudyUI.MINT, ()->showPile("抽牌堆","抽牌堆为空时，会从实际弃牌堆洗牌。",session.battle().drawPile()));
         discardButton=pile(piles, "弃牌堆",StudyUI.AMBER, ()->showPile("弃牌堆","回合结束时仍在手里的牌进入此处，必要时洗回抽牌堆。",session.battle().discardPile()));
         exhaustButton=pile(piles, "消耗区",StudyUI.PINK, ()->showPile("消耗区","本场已消耗的牌不会洗回抽牌堆。",session.battle().exhaustedPile()));
-        powerButton=pile(piles, "持续区",0xFFC7ADF8, ()->showPile("持续区","本场已经施放的持续牌。",session.battle().powerPile()));
+        powerButton=pile(piles,"持续区",StudyUI.LAVENDER, ()->showPile("持续区","本场已经施放的持续牌。",session.battle().powerPile()));
         handArea.addView(piles,new LayoutParams(-1,-2));
 
         hand = new DeckHandView(c);
@@ -199,14 +215,14 @@ public final class DeckBattleView extends LinearLayout {
         controls=row();controls.setGravity(Gravity.CENTER_VERTICAL);
         cancelButton=button("取消",StudyUI.RAISED,StudyUI.TEXT,()->setSelection(0));
         controls.addView(cancelButton,new LayoutParams(0,-2,.70f));
-        playButton=button("打出",StudyUI.MINT,StudyUI.BG,()->{
+        playButton=button("打出",StudyUI.PEACH,StudyUI.SURFACE,()->{
             DeckBattle.Card chosen=findHand(selectedId);
             if(chosen!=null)castSelected(chosen.target);
         });
         LayoutParams castLp=new LayoutParams(0,-2,1.25f);
         castLp.setMargins(dp(5),0,dp(5),0);
         controls.addView(playButton,castLp);
-        endButton=button("结束回合",0xFF3B3330,StudyUI.PEACH,this::requestEndTurn);
+        endButton=button("结束回合",StudyUI.RAISED,StudyUI.TEXT,this::requestEndTurn);
         controls.addView(endButton,new LayoutParams(0,-2,1.25f));
         handArea.addView(controls,new LayoutParams(-1,-2));
 
@@ -228,8 +244,8 @@ public final class DeckBattleView extends LinearLayout {
 
     private LinearLayout actorTarget(String desc,int accent) {
         LinearLayout target=column();
-        target.setPadding(dp(5),dp(5),dp(5),dp(5));
-        target.setBackground(round(0xD9172B33,12,accent,1));
+        target.setPadding(dp(6),dp(3),dp(6),dp(4));
+        target.setBackground(actorSurface(false,false));
         target.setFocusable(true);
         target.setContentDescription(desc);
         target.setClipChildren(false);
@@ -237,10 +253,14 @@ public final class DeckBattleView extends LinearLayout {
     }
 
     private TextView pile(LinearLayout r, String title,int ink,Runnable run) {
-        TextView b=button(title,0xFF192C35,ink,run);
-        b.setTextSize(11);
-        b.setPadding(dp(2),dp(4),dp(2),dp(4));
-        b.setBackground(round(0xFF192C35,7,ink,1));
+        TextView b=button(title,StudyUI.SURFACE,ink,run);
+        b.setTextSize(10.8f);
+        b.setPadding(dp(2),dp(5),dp(2),dp(4));
+        b.setBackground(round(StudyUI.SURFACE,11,StudyUI.LINE,1));
+        PileGlyph icon=new PileGlyph(ink,title);
+        icon.setBounds(0,0,dp(18),dp(18));
+        b.setCompoundDrawables(null,icon,null,null);
+        b.setCompoundDrawablePadding(dp(1));
         LayoutParams lp=new LayoutParams(0,-2,1f);
         lp.rightMargin=dp(4);
         r.addView(b,lp);
@@ -274,6 +294,7 @@ public final class DeckBattleView extends LinearLayout {
         }
         hand.setCards(cards);
         hand.select(chosenIndex);
+        if(locked)for(Long id:incomingVisual){View v=handViews.get(id);if(v!=null)hideCard(v);}
         renderSelection();
         renderPiles(b);
         boolean terminalNow=b.over()&&!locked;
@@ -294,11 +315,12 @@ public final class DeckBattleView extends LinearLayout {
         strengthLabel.setText("力量 "+b.strength);
         energyLabel.setText("能量 "+b.energy+" / "+b.energyMax);
         energyLabel.setContentDescription("能量 "+b.energy+"/"+b.energyMax);
+        energySeal.bind(b.energy,b.energyMax);
         turnLabel.setText("第 "+b.turn+" 回合");
         handLabel.setText("手牌 "+b.hand().size()+" 张");
         DeckBattle.Intent i=b.intent();
         enemyIntent.setText(b.over()?"战斗结束":i.label);
-        enemyIntent.setTextColor(i.attacking?StudyUI.PINK:StudyUI.AMBER);
+        enemyIntent.setTextColor(i.attacking?0xFFF3A68A:StudyUI.GOLD);
         enemyTarget.setContentDescription("敌方目标 "+en+"，生命 "+Math.max(0,b.enemyHp)+"/"+b.enemyMaxHp+"，护甲 "+b.enemyBlock+"，"+i.label);
         playerTarget.setContentDescription("我方目标，生命 "+Math.max(0,b.playerHp)+"/"+b.playerMaxHp+"，护甲 "+b.playerBlock+"，力量 "+b.strength);
         feedback.setText(lastLine);
@@ -368,8 +390,8 @@ public final class DeckBattleView extends LinearLayout {
         boolean valid=c!=null&&!locked&&!b.over()&&b.canPlay(c.id,c.target);
         boolean toEnemy=valid&&c.target==DeckBattle.ENEMY;
         boolean toSelf=valid&&c.target==DeckBattle.SELF;
-        enemyTarget.setBackground(round(toEnemy?0xEE21463F:0xD9172B33,12,toEnemy?StudyUI.MINT:StudyUI.PEACH,toEnemy?2.5f:1));
-        playerTarget.setBackground(round(toSelf?0xEE21463F:0xD9172B33,12,toSelf?StudyUI.MINT:StudyUI.TEAL,toSelf?2.5f:1));
+        enemyTarget.setBackground(actorSurface(toEnemy,false));
+        playerTarget.setBackground(actorSurface(toSelf,false));
         enemyTarget.setEnabled(toEnemy);playerTarget.setEnabled(toSelf);
         cancelButton.setEnabled(valid);
         playButton.setEnabled(valid);
@@ -477,9 +499,14 @@ public final class DeckBattleView extends LinearLayout {
         View dst=target(card.target);
         boolean hit=inside(dst,rawX,rawY)&&session.battle().canPlay(card.id,card.target);
         arrow.show(sx,sy,rawX-xy[0],rawY-xy[1],hit);
-        enemyTarget.setBackground(round(card.target==DeckBattle.ENEMY&&hit?0xEE2D5B4E:0xD9172B33,12,card.target==DeckBattle.ENEMY?StudyUI.MINT:StudyUI.PEACH,card.target==DeckBattle.ENEMY?(hit?3.5f:2.5f):1));
-        playerTarget.setBackground(round(card.target==DeckBattle.SELF&&hit?0xEE2D5B4E:0xD9172B33,12,card.target==DeckBattle.SELF?StudyUI.MINT:StudyUI.TEAL,card.target==DeckBattle.SELF?(hit?3.5f:2.5f):1));
+        enemyTarget.setBackground(actorSurface(card.target==DeckBattle.ENEMY,hit));
+        playerTarget.setBackground(actorSurface(card.target==DeckBattle.SELF,hit));
         selectInfo.setText((hit?"松手打出 · ":"拖向 "+(card.target==DeckBattle.ENEMY?"敌方":"我方")+" · ")+cardPreview(card));
+    }
+
+    private GradientDrawable actorSurface(boolean selected,boolean hovered){
+        if(!selected)return round(0x00000000,10,0,0);
+        return round(hovered?0x504E5D43:0x284E5D43,11,StudyUI.GOLD,hovered?2.5f:1.5f);
     }
 
     private void clearDrag(){
@@ -532,9 +559,13 @@ public final class DeckBattleView extends LinearLayout {
         boolean can=false;
         for(DeckBattle.Card c:b.hand())if(b.canPlay(c.id,c.target)){can=true;break;}
         if(!can){endTurn();return;}
-        showDialog(new AlertDialog.Builder(getContext()).setTitle("结束本回合？")
-                .setMessage("还有可用手牌。未保留的牌将弃置，敌方随后行动。")
-                .setNegativeButton("继续出牌",null).setPositiveButton("结束回合",(d,w)->endTurn()).create());
+        final DeckBattle.Intent intent=b.intent();
+        final String preview=intent.attacking?" · 预计实际扣血 "+Math.max(0,intent.damage-b.playerBlock):"";
+        showDialog(new AtlasDialog.Builder(getContext()).setTitle("结束本回合？")
+                .setAccent(StudyUI.PEACH)
+                .setMessage("本回合还有 "+b.hand().size()+" 张手牌。继续则可出牌；结束将弃置剩余手牌。\n敌方意图："+intent.label+preview)
+                .setNegativeButton("继续出牌",null)
+                .setPositiveButton("结束回合",(d,w)->endTurn()).create());
     }
 
     private void endTurn(){
@@ -588,6 +619,9 @@ public final class DeckBattleView extends LinearLayout {
                            DeckBattle.Card played,boolean turnEnd){
         if(!animateEnabled()||!isShown()||motion.getWidth()<=0){render();return;}
         locked=true;generation++;final int token=generation;
+        incomingVisual.clear();
+        for(DeckBattle.Step step:a.steps)if("DRAW".equals(step.kind)&&step.cardId!=0&&hasId(session.battle().hand(),step.cardId))
+            incomingVisual.add(step.cardId);
         renderSelection();
         drawButton.setEnabled(false);discardButton.setEnabled(false);
         exhaustButton.setEnabled(false);powerButton.setEnabled(false);logButton.setEnabled(false);
@@ -598,8 +632,8 @@ public final class DeckBattleView extends LinearLayout {
             boolean hit=hasStep(a,"ENEMY_ATTACK");
             later(token,390,()->{
                 feedback.setText("敌方行动…");
-                if(hit){sprite.play("attack");pulse(playerTarget,StudyUI.PINK);}
-                else if(hasStep(a,"ENEMY_BLOCK")){sprite.play("cast");pulse(enemyTarget,StudyUI.TEAL);}
+                if(hit){sprite.play("attack");heroSprite.play("hurt");pulse(playerTarget,0xFFF3A68A);}
+                else if(hasStep(a,"ENEMY_BLOCK")){sprite.play("cast");pulse(enemyTarget,StudyUI.SAGE_LIGHT);}
                 showImpacts(a);
             });
             later(token,690,()->{
@@ -620,10 +654,13 @@ public final class DeckBattleView extends LinearLayout {
             move(castGhost,target(played.target),1.08f,290,0);
         }
         final ImageView moving=castGhost;
-        if(played!=null)feedback.setText("施放 "+played.title+"…");
+        if(played!=null){
+            feedback.setText("施放 "+played.title+"…");
+            heroSprite.play(played.target==DeckBattle.ENEMY?"attack":"cast");
+        }
         later(token,290,()->{
             if(played!=null){
-                pulse(target(played.target),played.target==DeckBattle.ENEMY?StudyUI.PEACH:StudyUI.MINT);
+                pulse(target(played.target),played.target==DeckBattle.ENEMY?StudyUI.GOLD:StudyUI.SAGE_LIGHT);
                 sprite.play(played.target==DeckBattle.ENEMY?"hurt":"idle");
             }
             render();
@@ -722,6 +759,7 @@ public final class DeckBattleView extends LinearLayout {
             final View real=v;
             later(token,stagger+320,()->{
                 real.setAlpha(1f);
+                incomingVisual.remove(id);
                 hiddenCards.remove(real);
                 removeGhost(g);
             });
@@ -775,9 +813,9 @@ public final class DeckBattleView extends LinearLayout {
 
     private void floatMark(View anchor,String text,int ink){
         if(anchor==null||!anchor.isShown()||!animateEnabled())return;
-        TextView mark=label(text,24,ink,true);mark.setGravity(Gravity.CENTER);
+        TextView mark=StudyUI.numeral(getContext(),text,22,StudyUI.NIGHT_TEXT);mark.setGravity(Gravity.CENTER);
         mark.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        mark.setBackground(round(0xE0122830,11,ink,1));
+        mark.setBackground(round(0xEA1A2638,11,StudyUI.mix(StudyUI.NIGHT_TEXT,ink,.36f),1));
         mark.setElevation(dp(26));
         motion.addView(mark,new FrameLayout.LayoutParams(dp(106),dp(40)));
         int[] at=origin();int[] dest=new int[2];anchor.getLocationOnScreen(dest);
@@ -810,7 +848,10 @@ public final class DeckBattleView extends LinearLayout {
             int w=v.getWidth(),h=v.getHeight();
             float scale=Math.min(1f,320f/Math.max(w,h));
             Bitmap bmp=Bitmap.createBitmap(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)),Bitmap.Config.ARGB_8888);
-            Canvas cv=new Canvas(bmp);cv.scale(scale,scale);v.draw(cv);
+            Canvas cv=new Canvas(bmp);cv.scale(scale,scale);
+            float priorAlpha=v.getAlpha();
+            try{if(priorAlpha<.1f)v.setAlpha(1f);v.draw(cv);}
+            finally{if(priorAlpha<.1f)v.setAlpha(priorAlpha);}
             int[] at=origin();int[] p=new int[2];v.getLocationOnScreen(p);
             return new Shot(bmp,p[0]-at[0],p[1]-at[1],w,h);
         }catch(RuntimeException|OutOfMemoryError ignored){return null;}
@@ -884,7 +925,7 @@ public final class DeckBattleView extends LinearLayout {
         for(Runnable r:new ArrayList<>(callbacks))ui.removeCallbacks(r);
         callbacks.clear();
         for(View child:hiddenCards)child.setAlpha(1f);
-        hiddenCards.clear();
+        hiddenCards.clear();incomingVisual.clear();
         if(motion!=null){
             for(int i=motion.getChildCount()-1;i>=0;i--){
                 View v=motion.getChildAt(i);
@@ -906,16 +947,16 @@ public final class DeckBattleView extends LinearLayout {
     private void showPile(String title,String subtitle,List<DeckBattle.Card> cards){
         if(locked||detached)return;
         int accent="抽牌堆".equals(title)?StudyUI.MINT:"弃牌堆".equals(title)?StudyUI.AMBER:
-                "消耗区".equals(title)?StudyUI.PINK:0xFFC7ADF8;
+                "消耗区".equals(title)?StudyUI.PINK:StudyUI.LAVENDER;
         LinearLayout body=column();
         List<DeckBattle.Card> visibleCards=new ArrayList<>(cards);
         // The actual draw order stays secret; this is a sorted physical inventory.
         java.util.Collections.sort(visibleCards,(a,b)->Long.compare(a.id,b.id));
         for(DeckBattle.Card c:visibleCards){
-            final int ink=c.kind==DeckBattle.ATTACK?StudyUI.PEACH:c.kind==DeckBattle.POWER?0xFFC7ADF8:c.block>0?StudyUI.TEAL:StudyUI.MINT;
+            final int ink=c.kind==DeckBattle.ATTACK?StudyUI.PEACH:c.kind==DeckBattle.POWER?StudyUI.LAVENDER:c.block>0?StudyUI.TEAL:StudyUI.MINT;
             LinearLayout tile=column();
             tile.setPadding(dp(10),dp(7),dp(10),dp(7));
-            tile.setBackground(round(0xFF172933,10,ink,1));
+            tile.setBackground(round(StudyUI.SURFACE,12,StudyUI.LINE,1));
             LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);
             TextView name=label(c.title+" · "+c.word,15,StudyUI.TEXT,true);
             head.addView(name,new LayoutParams(0,-2,1f));
@@ -943,7 +984,7 @@ public final class DeckBattleView extends LinearLayout {
                     detail.contains("弃牌")||detail.contains("回合")?StudyUI.AMBER:StudyUI.TEAL;
             LinearLayout line=row();line.setGravity(Gravity.CENTER_VERTICAL);
             line.setPadding(dp(6),dp(5),dp(7),dp(5));
-            line.setBackground(round(0xFF172933,8,0xFF28414B,.8f));
+            line.setBackground(round(StudyUI.SURFACE,10,StudyUI.LINE,.8f));
             View rule=new View(getContext());rule.setBackground(round(accent,2,0,0));
             line.addView(rule,new LayoutParams(dp(3),dp(28)));
             TextView t=label(detail,13,StudyUI.TEXT,false);
@@ -955,33 +996,10 @@ public final class DeckBattleView extends LinearLayout {
     }
 
     private void showPanel(String title,String subtitle,LinearLayout body,int accent){
-        Context c=getContext();
-        LinearLayout panel=column();panel.setPadding(dp(14),dp(13),dp(14),dp(12));
-        panel.setBackground(round(0xFF14252F,16,0xFF3B5662,1.2f));
-        TextView heading=label(title,19,accent,true);
-        panel.addView(heading,new LayoutParams(-1,-2));
-        TextView sub=label(subtitle,11.5f,StudyUI.SECONDARY,false);
-        sub.setPadding(0,dp(3),0,dp(10));panel.addView(sub,new LayoutParams(-1,-2));
-        ScrollView scroll=new ScrollView(c){
-            @Override protected void onMeasure(int widthSpec,int heightSpec){
-                int limit=Math.min(dp(430),Math.round(getResources().getDisplayMetrics().heightPixels*.57f));
-                super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
-            }
-        };
-        scroll.setFillViewport(false);
-        scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
-        panel.addView(scroll,new LayoutParams(-1,-2));
-        LayoutParams footer=new LayoutParams(-1,-2);footer.topMargin=dp(9);
-        panel.addView(button("关闭",0xFF263D48,StudyUI.TEXT,()->{if(openDialog!=null)openDialog.dismiss();}),footer);
-        AlertDialog dialog=new AlertDialog.Builder(c,android.R.style.Theme_Material_Dialog_Alert)
-                .setView(panel).create();
+        // AtlasDialog itself bounds and scrolls content; avoid nested scrolls.
+        AtlasDialog dialog=new AtlasDialog.Builder(getContext()).setTitle(title).setMessage(subtitle)
+                .setAccent(accent).setView(body).setPositiveButton("关闭",null).create();
         showDialog(dialog);
-        android.view.Window window=dialog.getWindow();
-        if(window!=null){
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            int width=Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(28));
-            window.setLayout(width,ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
     }
 
     private void renderTerminal(){
@@ -990,7 +1008,10 @@ public final class DeckBattleView extends LinearLayout {
         boolean win=b.phase==DeckBattle.PHASE_WIN;
         if(!terminalPresented){
             terminalPresented=true;
-            if(animateEnabled())sprite.play(win?"death":"attack",null);
+            if(animateEnabled()){
+                if(win){sprite.play("death",null);heroSprite.play("idle");}
+                else{sprite.play("attack");heroSprite.play("death",null);}
+            }
             terminal.post(()->arenaScroll.scrollTo(0,terminal.getTop()));
         }
         terminal.addView(label(win?"胜利 · 战斗结束":"战败 · 战斗结束",22,win?StudyUI.MINT:StudyUI.PINK,true));
@@ -1068,18 +1089,18 @@ public final class DeckBattleView extends LinearLayout {
         if(locked||session.rewardPending())return;
         GQuiz.Q q=session.studyQuestion();
         if(q==null||q.options==null||q.options.length==0){toast("暂无选修词义题");return;}
-        showDialog(new AlertDialog.Builder(getContext(),android.R.style.Theme_Material_Dialog_Alert)
+        showDialog(new AtlasDialog.Builder(getContext())
                 .setTitle(q.prompt).setItems(q.options,(d,index)->{
                     int result=session.answerStudy(index);
                     if(result<0){toast("未记录，请稍后再试");return;}
                     render();
-                    showDialog(new AlertDialog.Builder(getContext())
+                    showDialog(new AtlasDialog.Builder(getContext())
                             .setTitle(result==1?"答对了":"再记一次")
                             .setMessage(q.explain).setPositiveButton("完成",null).create());
                 }).setNegativeButton("不做",null).create());
     }
 
-    private void showDialog(AlertDialog dialog){
+    private void showDialog(AtlasDialog dialog){
         if(openDialog!=null)openDialog.dismiss();
         openDialog=dialog;
         dialog.setOnDismissListener(d->{if(openDialog==dialog)openDialog=null;});
@@ -1098,14 +1119,15 @@ public final class DeckBattleView extends LinearLayout {
     }
     private ProgressBar bar(int ink){
         ProgressBar b=StudyUI.progress(getContext());
-        b.setProgressTintList(android.content.res.ColorStateList.valueOf(ink));return b;
+        b.setProgressTintList(android.content.res.ColorStateList.valueOf(ink));
+        b.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(StudyUI.NIGHT_LINE));return b;
     }
     private GradientDrawable round(int fill,float corner,int border,float stroke){
         GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(corner));
         if(border!=0)d.setStroke(Math.max(1,dp(stroke)),border);return d;
     }
     private int dp(float value){return StudyUI.dp(getContext(),value);}
-    private void toast(String text){Toast.makeText(getContext(),text,Toast.LENGTH_SHORT).show();}
+    private void toast(String text){StudyUI.feedback(getContext(),text);}
 
     @Override protected void onAttachedToWindow(){
         super.onAttachedToWindow();
@@ -1170,7 +1192,7 @@ public final class DeckBattleView extends LinearLayout {
             path.quadTo(sx+dx*.22f,sy+dy*.86f,ex,ey);
             p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeWidth(unit*7);p.setColor(0x77081217);cv.drawPath(path,p);
-            p.setStrokeWidth(unit*3);p.setColor(valid?StudyUI.MINT:StudyUI.AMBER);cv.drawPath(path,p);
+            p.setStrokeWidth(unit*3);p.setColor(valid?StudyUI.SAGE_LIGHT:StudyUI.GOLD);cv.drawPath(path,p);
             float angle=(float)Math.atan2(ey-(sy+dy*.86f),ex-(sx+dx*.22f));
             float size=unit*14;
             path.reset();path.moveTo(ex,ey);
@@ -1181,63 +1203,78 @@ public final class DeckBattleView extends LinearLayout {
         }
     }
 
-    /** Original architectural etching behind the native characters. */
+    /** One dusk-ink theatre, warm stone highlights, quiet atmosphere. */
     private static final class ArenaPaint extends View {
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Path path=new Path();
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path path=new Path();
         ArenaPaint(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
         @Override protected void onDraw(Canvas cv){
-            float w=getWidth(),h=getHeight();
-            if(w<=0||h<=0)return;
+            float w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
+            float unit=getResources().getDisplayMetrics().density;
             p.setStyle(Paint.Style.FILL);
-            p.setShader(new android.graphics.RadialGradient(w*.75f,h*.40f,Math.min(w*.30f,h*.62f),
-                    new int[]{0x404B7778,0x00294048},null,android.graphics.Shader.TileMode.CLAMP));
+            p.setShader(new android.graphics.LinearGradient(0,0,0,h,
+                    new int[]{0xFF141927,0xFF293346,0xFF161D2B},new float[]{0,.52f,1},android.graphics.Shader.TileMode.CLAMP));
             cv.drawRect(0,0,w,h,p);p.setShader(null);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(getResources().getDisplayMetrics().density);
-            p.setColor(0x445F9098);
-            for(int i=0;i<6;i++){
-                float y=h*(.44f+i*.09f);cv.drawLine(0,y,w,y,p);
+            p.setShader(new android.graphics.RadialGradient(w*.50f,h*.38f,Math.max(1f,Math.min(w*.40f,h*.73f)),
+                    new int[]{0x607C6245,0x002D374C},null,android.graphics.Shader.TileMode.CLAMP));
+            cv.drawRect(0,0,w,h,p);p.setShader(null);
+            for(int i=0;i<2;i++){
+                float x=w*(i==0?.25f:.75f),y=h*.48f;
+                p.setShader(new android.graphics.RadialGradient(x,y,Math.max(1f,h*.25f),
+                        new int[]{i==0?0x504B6272:0x506A4F51,0x002C3443},null,android.graphics.Shader.TileMode.CLAMP));
+                cv.drawRect(0,0,w,h,p);p.setShader(null);
+                p.setColor(0x88202736);cv.drawOval(x-w*.15f,y+h*.12f,x+w*.15f,y+h*.18f,p);
             }
-            for(int i=-4;i<=4;i++){
-                path.reset();path.moveTo(w*.5f+i*w*.075f,h*.40f);
-                path.lineTo(w*.5f+i*w*.23f,h);cv.drawPath(path,p);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(unit*.85f);p.setColor(0x509CA79A);
+            for(int i=0;i<3;i++){
+                float inset=w*(.10f+i*.038f);
+                path.reset();path.moveTo(inset,h*.66f);path.lineTo(inset,h*.35f);
+                path.quadTo(inset,h*(.07f+i*.03f),w*.5f,h*(.055f+i*.035f));
+                path.quadTo(w-inset,h*(.07f+i*.03f),w-inset,h*.35f);path.lineTo(w-inset,h*.66f);
+                cv.drawPath(path,p);
             }
-            p.setColor(0x4476E4C4);
-            cv.drawCircle(w*.5f,h*.32f,Math.min(w,h)*.18f,p);
-            cv.drawCircle(w*.5f,h*.32f,Math.min(w,h)*.23f,p);
-            for(int i=0;i<7;i++){
-                float x=w*(.10f+i*.13f);cv.drawLine(x,h*.12f,x,h*.38f,p);
+            p.setColor(0x407F7B71);
+            for(int i=0;i<4;i++){float y=h*(.68f+i*.085f);cv.drawLine(0,y,w,y,p);}
+            p.setStyle(Paint.Style.FILL);p.setColor(0x88C1A984);
+            for(int i=0;i<23;i++){
+                float x=w*((i*37%101)/101f), y=h*(.06f+(i*17%31)/100f);
+                cv.drawCircle(x,y,i%7==0?unit:unit*.45f,p);
             }
         }
     }
 
-    /** Original lantern-bearing player silhouette, no reused third-party asset. */
-    private static final class PlayerMark extends View {
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path path=new Path();
-        PlayerMark(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
-        @Override protected void onDraw(Canvas cv){
-            float x=getWidth()*.5f,y=getHeight()*.5f,r=Math.min(getHeight(),getWidth())*.34f;
-            if(r<2)return;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0x664AE3CB);cv.drawCircle(x+r*.62f,y+r*.22f,r*.51f,p);
-            p.setColor( StudyUI.MINT);cv.drawCircle(x+r*.62f,y+r*.22f,r*.21f,p);
-            p.setColor(0xFF466B77);path.reset();
-            path.moveTo(x-r*.42f,y-r*.43f);path.lineTo(x+r*.21f,y-r*.42f);
-            path.lineTo(x+r*.54f,y+r*.96f);path.lineTo(x-r*.73f,y+r*.96f);
-            path.close();cv.drawPath(path,p);
-            p.setColor(0xFF274754);path.reset();path.moveTo(x-r*.18f,y-r*.36f);
-            path.lineTo(x+r*.16f,y-r*.38f);path.lineTo(x+r*.37f,y+r*.96f);
-            path.lineTo(x-r*.28f,y+r*.90f);path.close();cv.drawPath(path,p);
-            p.setColor(0xFF1D3846);cv.drawCircle(x-r*.10f,y-r*.62f,r*.46f,p);
-            p.setColor(0xFF587C86);cv.drawArc(x-r*.55f,y-r*1.08f,x+r*.36f,y-r*.16f,180,175,true,p);
-            p.setColor(0xFF10252E);cv.drawRoundRect(x-r*.40f,y-r*.80f,x+r*.20f,y-r*.43f,r*.12f,r*.12f,p);
-            p.setColor(StudyUI.AMBER);cv.drawCircle(x+r*.62f,y+r*.22f,r*.10f,p);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(Math.max(1f,r*.06f));p.setColor(StudyUI.TEAL);
-            cv.drawLine(x-r*.31f,y-r*.65f,x+r*.10f,y-r*.65f,p);
-            cv.drawLine(x-r*.32f,y-r*.19f,x-r*.56f,y+r*.76f,p);
-            cv.drawLine(x+r*.12f,y-r*.18f,x+r*.34f,y+r*.76f,p);
-            cv.drawLine(x+r*.25f,y-r*.1f,x+r*.62f,y+r*.04f,p);
-            cv.drawCircle(x+r*.62f,y+r*.22f,r*.32f,p);
+    /** Real energy counters, adjacent to the exact numeric readout. */
+    private static final class EnergySeal extends View {
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);int energy,max;
+        EnergySeal(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        void bind(int available,int cap){energy=Math.max(0,available);max=Math.max(0,cap);invalidate();}
+        @Override protected void onDraw(Canvas c){
+            int slots=Math.min(5,Math.max(1,max));
+            float spacing=getWidth()/(float)slots,r=Math.min(spacing*.33f,getHeight()*.28f);
+            for(int i=0;i<slots;i++){
+                float x=spacing*(i+.5f),y=getHeight()*.50f;
+                p.setStyle(Paint.Style.FILL);p.setColor(i<energy?StudyUI.PEACH:StudyUI.RAISED);c.drawCircle(x,y,r,p);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(getResources().getDisplayMetrics().density);
+                p.setColor(i<energy?StudyUI.PEACH:StudyUI.LINE);c.drawCircle(x,y,r,p);
+            }
         }
+    }
+
+    /** Distinct die-cut pile stamps. Counts remain real text. */
+    private static final class PileGlyph extends android.graphics.drawable.Drawable {
+        final int ink;final String name;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path path=new Path();
+        PileGlyph(int color,String n){ink=color;name=n;}
+        @Override public void draw(Canvas c){
+            Rect bounds=getBounds();float x=bounds.exactCenterX(),y=bounds.exactCenterY(),r=Math.min(bounds.width(),bounds.height())*.40f;
+            p.setColor(ink);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeWidth(Math.max(1f,r*.17f));
+            if("抽牌堆".equals(name)||"弃牌堆".equals(name)){
+                float d="弃牌堆".equals(name)?-r*.18f:r*.18f;
+                c.drawRoundRect(x-r*.8f+d,y-r*.87f,x+r*.47f+d,y+r*.68f,r*.17f,r*.17f,p);
+                c.drawRoundRect(x-r*.33f-d,y-r*.63f,x+r*.85f-d,y+r*.92f,r*.17f,r*.17f,p);
+            }else if("消耗区".equals(name)){c.drawCircle(x,y,r*.78f,p);c.drawLine(x-r*.53f,y+r*.53f,x+r*.53f,y-r*.53f,p);}
+            else{path.reset();path.moveTo(x,y-r);path.lineTo(x+r*.8f,y);path.lineTo(x,y+r);path.lineTo(x-r*.8f,y);path.close();c.drawPath(path,p);c.drawCircle(x,y,r*.23f,p);}
+        }
+        @Override public void setAlpha(int a){p.setAlpha(a);invalidateSelf();}
+        @Override public void setColorFilter(android.graphics.ColorFilter f){p.setColorFilter(f);invalidateSelf();}
+        @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
     }
 }

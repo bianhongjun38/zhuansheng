@@ -40,7 +40,7 @@ public class GBattleView extends LinearLayout {
     private static final int C_PURPLE = StudyUI.MINT;
     private static final int C_TEAL = StudyUI.TEAL;
     private static final int C_ORANGE = StudyUI.PEACH;
-    private static final int C_GREEN = 0xFF8CDFAB;
+    private static final int C_GREEN = StudyUI.MINT;
     private static final int C_RED = StudyUI.PINK;
     private static final int C_AMBER = StudyUI.AMBER;
 
@@ -166,17 +166,18 @@ public class GBattleView extends LinearLayout {
 
         LinearLayout top = panel();
         arenaTarget = top;
-        GradientDrawable arenaBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF142D35, 0xFF101A27, 0xFF172D30});
-        arenaBg.setCornerRadius(dp(15));
-        arenaBg.setStroke(dp(1), 0xFF36545D);
+        GradientDrawable arenaBg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFFFDF8,0xFFF3EBDB,0xFFEAE4D6});
+        arenaBg.setCornerRadius(dp(17));
+        arenaBg.setStroke(dp(1),StudyUI.LINE);
         top.setBackground(arenaBg);
         LinearLayout arena = new LinearLayout(getContext());
         arena.setGravity(Gravity.CENTER_VERTICAL);
         arena.setClipChildren(false);
         LinearLayout enemy = new LinearLayout(getContext());
         enemy.setOrientation(VERTICAL);
-        tvEnemyName = StudyUI.text(getContext(), "", 20, C_FG, true);
+        tvEnemyName=StudyUI.text(getContext(),"",23,C_FG,true);
+        tvEnemyName.setTypeface(Typeface.create("serif",Typeface.BOLD));
         enemy.addView(tvEnemyName);
         tvEnemyHp = tv("", 12, C_FG2);
         enemy.addView(tvEnemyHp);
@@ -198,7 +199,7 @@ public class GBattleView extends LinearLayout {
         arena.addView(sprite, spriteSize);
         top.addView(arena);
 
-        tvSkill = notice(C_AMBER, 0xFF332C20);
+        tvSkill=notice(C_AMBER,0xFFF3E6CC);
         tvSpeak = notice(C_FG, C_BG3);
         tvResonance = notice(C_PURPLE, StudyUI.GREEN_SURFACE);
         top.addView(tvSkill);
@@ -269,7 +270,7 @@ public class GBattleView extends LinearLayout {
         optRow = new LinearLayout(getContext());
         optRow.setOrientation(VERTICAL);
         optRow.setPadding(dp(12), dp(5), dp(12), dp(5));
-        optRow.setBackground(round(0xFF13282F, 12, 0xFF36545D));
+        optRow.setBackground(round(StudyUI.SURFACE,15,StudyUI.LINE));
         addView(optRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -287,7 +288,7 @@ public class GBattleView extends LinearLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dropTarget = tv("将词牌拖到这里施放", 15, C_FG);
         dropTarget.setGravity(Gravity.CENTER);
-        dropTarget.setBackground(round(0xFF244A4E, 12, C_PURPLE));
+        dropTarget.setBackground(round(StudyUI.SURFACE,12,C_PURPLE));
         dropTarget.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         dropTarget.setVisibility(GONE);
         FrameLayout.LayoutParams target = new FrameLayout.LayoutParams(
@@ -297,7 +298,7 @@ public class GBattleView extends LinearLayout {
         dragGhost = tv("", 14, C_FG);
         dragGhost.setGravity(Gravity.CENTER);
         dragGhost.setTypeface(Typeface.DEFAULT_BOLD);
-        dragGhost.setBackground(round(0xF0325A5E, 10, C_PURPLE));
+        dragGhost.setBackground(round(StudyUI.SURFACE,10,C_PURPLE));
         dragGhost.setElevation(dp(12));
         dragGhost.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         dragGhost.setVisibility(GONE);
@@ -616,7 +617,7 @@ public class GBattleView extends LinearLayout {
                             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                             dropTarget.setText(battle.phase == GBattle.PHASE_KEEP ? "拖到此处保留"
                                     : pendingQ != null ? "拖到此处提交答案" : "拖到此处施放");
-                            dropTarget.setBackground(round(0xFF244A4E,12,C_PURPLE));
+                            dropTarget.setBackground(round(StudyUI.SURFACE,12,C_PURPLE));
                             dropTarget.setVisibility(VISIBLE);
                         };
                         v.postDelayed(armDrag, 190L);
@@ -668,7 +669,7 @@ public class GBattleView extends LinearLayout {
         dragGhost.setTranslationY(y-location[1]-dp(26));
         dragGhost.setVisibility(VISIBLE);
         boolean in=containsPoint(dropTarget,x,y)||containsPoint(arenaTarget,x,y);
-        dropTarget.setBackground(round(in?0xFF416B5D:0xFF244A4E,12,C_PURPLE));
+        dropTarget.setBackground(round(in?0xFFD8E5CE:StudyUI.SURFACE,12,C_PURPLE));
     }
 
     private void clearDrag() {
@@ -894,7 +895,7 @@ public class GBattleView extends LinearLayout {
     private void attackDirect() {
         if(pendingQ!=null||interactionLocked||!battle.canDirectAttack())return;
         final int epoch=viewEpoch;
-        new android.app.AlertDialog.Builder(getContext()).setTitle("速攻并结束回合？")
+        showBattleDialog(new AtlasDialog.Builder(getContext()).setAccent(StudyUI.PEACH).setTitle("速攻并结束回合？")
                 .setMessage("造成 "+battle.directDamage()+" 伤害，不进行词汇学习；剩余手牌本回合不再使用。")
                 .setNegativeButton("取消",null).setPositiveButton("速攻",(d,w)->{
                     if(epoch!=viewEpoch||interactionLocked||detached||!battle.canDirectAttack())return;
@@ -902,7 +903,7 @@ public class GBattleView extends LinearLayout {
                     selected=null;clearQuestions();battle.attackDirect();
                     flash="速攻 · 敌方 −"+Math.max(0,hp0-battle.enemyHp)+"；我方 "+hpDelta(mine0,battle.playerHp);
                     addLog(flash,C_TEAL);finishVisibleAction("attack",hp0-battle.enemyHp,mine0-battle.playerHp);
-                }).show();
+                }).create());
     }
 
     // ── 答题 ─────────────────────────────────────────────
@@ -1047,10 +1048,10 @@ public class GBattleView extends LinearLayout {
         if(battle==null||battle.over()||pendingQ!=null||interactionLocked||battle.phase==GBattle.PHASE_KEEP)return;
         final int epoch=viewEpoch;
         if(hasPlayableCard()){
-            new android.app.AlertDialog.Builder(getContext()).setTitle("结束本回合？")
+            showBattleDialog(new AtlasDialog.Builder(getContext()).setAccent(StudyUI.PEACH).setTitle("结束本回合？")
                     .setMessage("还有可用手牌。结束后未保留的牌进入弃牌区。\n"+intentText(battle.enemyIntent()))
                     .setNegativeButton("继续出牌",null)
-                    .setPositiveButton("结束回合",(d,w)->{if(epoch==viewEpoch&&!interactionLocked&&!detached)endTurnNow();}).show();
+                    .setPositiveButton("结束回合",(d,w)->{if(epoch==viewEpoch&&!interactionLocked&&!detached)endTurnNow();}).create());
         } else endTurnNow();
     }
 
@@ -1103,7 +1104,7 @@ public class GBattleView extends LinearLayout {
         final TextView number=StudyUI.text(getContext(),label,24,color,true);
         number.setGravity(Gravity.CENTER);
         number.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        number.setBackground(round(0xE0183035,9,0));
+        number.setBackground(round(StudyUI.SURFACE,9,StudyUI.LINE));
         int[] host=new int[2],place=new int[2];
         tableFrame.getLocationOnScreen(host);anchor.getLocationOnScreen(place);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(84),dp(38),Gravity.TOP|Gravity.LEFT);
@@ -1345,41 +1346,20 @@ public class GBattleView extends LinearLayout {
      * 不受父布局分配影响。
      */
     private void showOverlay(View content) {
-        hideOverlay();
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-
-        dialog = new android.app.Dialog(getContext(), android.R.style.Theme_Translucent_NoTitleBar);
-        android.widget.FrameLayout root = new android.widget.FrameLayout(getContext());
-        root.setOnClickListener(v -> hideOverlay());
-
-        LinearLayout wrap = new LinearLayout(getContext());
-        wrap.setOrientation(VERTICAL);
-        wrap.setBackground(round(C_BG2, 14, C_LINE));
-        wrap.setPadding(dp(6), dp(6), dp(6), dp(6));
-        wrap.setOnClickListener(v -> { });
-        android.widget.FrameLayout.LayoutParams wp =
-                new android.widget.FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        (int) (screenH * 0.62f));
-        wp.gravity = Gravity.CENTER;
-        wp.setMargins(dp(16), 0, dp(16), 0);
-        wrap.setLayoutParams(wp);
-        wrap.addView(content, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(wrap);
-
-        dialog.setContentView(root);
-        android.view.Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            w.setDimAmount(0.75f);
-            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        // The common modal owns the bounded scroll. Unwrap only our own
+        // freshly created single-child ScrollViews, not UI state or records.
+        if(content instanceof ScrollView){
+            ScrollView scroll=(ScrollView)content;
+            if(scroll.getChildCount()==1){content=scroll.getChildAt(0);scroll.removeView(content);}
         }
-        dialog.setCanceledOnTouchOutside(true);
-        dialog.setCancelable(true);   // 显式声明：BACK 一定能关掉，别把人困在浮层里
-        dialog.setOnCancelListener(d -> { dialog = null; });
-        dialog.show();
+        showBattleDialog(new AtlasDialog.Builder(getContext()).setAccent(StudyUI.PEACH).setView(content).create());
+    }
+
+    private void showBattleDialog(AtlasDialog next){
+        hideOverlay();
+        dialog=next;
+        next.setOnDismissListener(d->{if(dialog==next)dialog=null;});
+        next.show();
     }
 
     private void hideOverlay() {
@@ -1522,8 +1502,7 @@ public class GBattleView extends LinearLayout {
     }
 
     private void toast(String s) {
-        android.widget.Toast.makeText(getContext(), s,
-                android.widget.Toast.LENGTH_SHORT).show();
+        StudyUI.feedback(getContext(),s);
     }
 
     private GradientDrawable round(int fill, float radius, int stroke) {

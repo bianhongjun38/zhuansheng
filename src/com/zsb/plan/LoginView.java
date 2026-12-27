@@ -110,19 +110,33 @@ public class LoginView {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Account identity is separate from local study; no network work before submit.
-        LinearLayout intro = StudyUI.hero(act, StudyUI.TEAL);
-        intro.addView(StudyUI.eyebrow(act, "你的学习空间", StudyUI.TEAL));
-        modeTitle = StudyUI.text(act, "欢迎回来", 28, C_FG, true);
-        intro.addView(modeTitle);
+        LinearLayout intro = new LinearLayout(act); intro.setGravity(Gravity.CENTER_VERTICAL);
+        intro.setPadding(dp(4),dp(14),dp(4),dp(12));
+        LinearLayout identity = new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
+        identity.addView(StudyUI.eyebrow(act, "个人档案  /  STUDY ACCOUNT", StudyUI.TEAL));
+        modeTitle = StudyUI.text(act, "欢迎回来", 30, C_FG, true);
+        modeTitle.setTypeface(Typeface.create("serif",Typeface.BOLD));
+        identity.addView(modeTitle);
         TextView hint = StudyUI.text(act,
                 "登录后，学习进度可在换手机时恢复。只在你提交时连接账号服务。",
                 14, C_FG2, false);
         hint.setLineSpacing(dp(4), 1f);
         hint.setPadding(0, dp(7), 0, 0);
-        intro.addView(hint);
+        identity.addView(hint);
+        intro.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        SummitArt stamp = new SummitArt(act,SummitArt.DATA,StudyUI.TEAL);
+        stamp.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        stamp.setBackground(StudyUI.round(act,StudyUI.SURFACE,32,StudyUI.LINE));
+        LinearLayout.LayoutParams art = new LinearLayout.LayoutParams(dp(67),dp(67));art.leftMargin=dp(10);
+        intro.addView(stamp,art);
         body.addView(intro, lp(2));
         LinearLayout form = StudyUI.panel(act);
-        body.addView(form, lp(12));
+        form.setBackground(StudyUI.round(act,StudyUI.SURFACE,18,StudyUI.LINE));
+        form.addView(StudyUI.eyebrow(act,"账号凭证",StudyUI.TEAL),lp(0));
+        View divider = new View(act);divider.setBackgroundColor(StudyUI.LINE);
+        LinearLayout.LayoutParams hairline = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(1));
+        hairline.topMargin=dp(9);hairline.bottomMargin=dp(9);form.addView(divider,hairline);
+        body.addView(form, lp(8));
 
         // 用户名
         TextView nameLabel = label("用户名");
@@ -171,6 +185,7 @@ public class LoginView {
         btnSwitch.setTextColor(C_TEAL);
         btnSwitch.setGravity(Gravity.CENTER);
         btnSwitch.setPadding(dp(8), dp(14), dp(8), dp(14));
+        btnSwitch.setBackground(StudyUI.touch(act,C_BG2,10,StudyUI.LINE));
         btnSwitch.setOnClickListener(v -> {
             if (busy) return;
             registering = !registering;
@@ -187,8 +202,13 @@ public class LoginView {
         foot.setTextSize(12);
         foot.setTextColor(C_FG3);
         foot.setLineSpacing(dp(3), 1f);
-        foot.setPadding(dp(2), dp(18), dp(2), dp(4));
-        body.addView(foot);
+        foot.setPadding(dp(13), dp(12), dp(13), dp(12));
+        LinearLayout privacy = new LinearLayout(act);privacy.setOrientation(LinearLayout.VERTICAL);
+        privacy.setPadding(dp(5),dp(5),dp(5),dp(5));
+        privacy.setBackground(StudyUI.round(act,StudyUI.mix(C_BG,StudyUI.TEAL,.05f),14,StudyUI.LINE));
+        TextView privacyTag = StudyUI.eyebrow(act,"本机隐私",StudyUI.TEAL);
+        privacyTag.setPadding(dp(12),dp(5),dp(12),0);privacy.addView(privacyTag);privacy.addView(foot);
+        body.addView(privacy,lp(14));
 
         dlg.setContentView(root);
     }

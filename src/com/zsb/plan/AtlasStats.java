@@ -99,6 +99,8 @@ final class AtlasStats {
         }
 
         final WebView w = new WebView(act);
+        // This concealed read-only view must never prompt the user or default to a stock modal.
+        AtlasChrome.attach(w, act, "雅思统计", false);
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);      // 关键：不打开就看不到 localStorage

@@ -80,27 +80,28 @@ public class AtlasView {
         // A real native toolbar occupies its own space. It no longer lies underneath the WebView.
         LinearLayout bar=new LinearLayout(act);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12),dp(6),dp(12),dp(7));
-        bar.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
+        bar.setPadding(dp(9),dp(4),dp(9),dp(4));
+        bar.setBackgroundColor(C_BG2);
 
         TextView close=StudyUI.button(act,"‹",StudyUI.RAISED,C_FG);
         close.setTextSize(24);close.setContentDescription("返回专升本");
         close.setOnClickListener(v->close());
         bar.addView(close,new LinearLayout.LayoutParams(dp(48),ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
-        identity.setPadding(dp(11),0,dp(6),0);
-        identity.addView(StudyUI.eyebrow(act,"原版词图  /  学习空间",StudyUI.LAVENDER));
-        TextView title=StudyUI.text(act,"雅思词图",17,C_FG,true);
+        identity.setPadding(dp(9),0,dp(6),0);
+        identity.addView(StudyUI.eyebrow(act,"词光 · 原版离线词库",C_TEAL));
+        TextView title=StudyUI.text(act,"雅思词图",18,C_FG,true);
+        title.setTypeface(Typeface.create("serif",Typeface.NORMAL));
         identity.addView(title);
         bar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
 
-        TextView reload=StudyUI.button(act,"↻",StudyUI.RAISED,StudyUI.LAVENDER);
+        TextView reload=StudyUI.button(act,"↻",StudyUI.RAISED,C_TEAL);
         reload.setTextSize(21);reload.setContentDescription("刷新词图");
         final LinearLayout loading=new LinearLayout(act);
         loading.setOrientation(LinearLayout.VERTICAL);loading.setGravity(Gravity.CENTER);
-        loading.setPadding(dp(20),dp(20),dp(20),dp(20));loading.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,18));
+        loading.setPadding(dp(20),dp(20),dp(20),dp(20));loading.setBackground(StudyUI.round(act,C_BG2,18,0));
         final ProgressBar spin=new ProgressBar(act);
-        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.LAVENDER));
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(C_TEAL));
         loading.addView(spin,new LinearLayout.LayoutParams(dp(40),dp(40)));
         TextView loadingText=StudyUI.text(act,"正在打开本地词图…",14,C_FG2,true);
         loadingText.setPadding(0,dp(12),0,0);loading.addView(loadingText);
@@ -112,8 +113,9 @@ public class AtlasView {
         body.addView(loading,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER));
 
         // ── WebView ───────────────────────────────────────────
-        web = new WebView(act);
-        WebSettings s = web.getSettings();
+        web=new WebView(act);
+        final AtlasChrome chrome=AtlasChrome.attach(web,act,"雅思词图",true);
+        WebSettings s=web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);          // 词图全部进度靠 localStorage
         s.setDatabaseEnabled(true);
@@ -185,7 +187,8 @@ public class AtlasView {
 
         dlg.setContentView(root);
         dlg.setOnDismissListener(d -> {
-            if (web != null) {
+            chrome.close();
+            if(web!=null){
                 web.stopLoading();
                 web.loadUrl("about:blank");
                 web.destroy();

@@ -38,7 +38,8 @@ public class FormulaView extends View {
 
     public FormulaView(Context c) {
         super(c);
-        paint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.NORMAL));
+        paint.setTypeface(Typeface.create(Typeface.SERIF,Typeface.NORMAL));
+        paint.setSubpixelText(true);scaled.setSubpixelText(true);
         bar.setStyle(Paint.Style.STROKE);
         bar.setStrokeCap(Paint.Cap.ROUND);
         bar.setStrokeJoin(Paint.Join.ROUND);

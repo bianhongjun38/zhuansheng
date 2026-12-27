@@ -150,18 +150,32 @@ public class SyncView {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18), dp(4), dp(18), dp(18));
 
-        LinearLayout intro = StudyUI.hero(act, C_TEAL);
-        intro.addView(StudyUI.eyebrow(act, "备份 · 由你掌控", C_TEAL));
-        intro.addView(StudyUI.text(act, "进度随你同行", 27, C_FG, true));
+        LinearLayout intro = new LinearLayout(act);intro.setOrientation(LinearLayout.VERTICAL);
+        intro.setPadding(dp(3),dp(14),dp(3),dp(10));
+        intro.addView(StudyUI.eyebrow(act, "私有档案  /  BACKUP", C_TEAL));
+        TextView syncTitle=StudyUI.text(act,"进度随你同行",29,C_FG,true);
+        syncTitle.setTypeface(Typeface.create("serif",Typeface.BOLD));intro.addView(syncTitle);
         TextView hint = StudyUI.text(act, "进度存进你自己 GitHub 账号的一个私有 Gist。"
                 + "Token 只保存在本机，不会上传到任何第三方服务器。",
                 14, C_FG2, false);
         hint.setLineSpacing(dp(5), 1f);
         hint.setPadding(0, dp(7), 0, 0);
         intro.addView(hint);
+        LinearLayout flow = new LinearLayout(act);flow.setGravity(Gravity.CENTER_VERTICAL);
+        flow.setPadding(dp(11),dp(10),dp(11),dp(10));
+        flow.setBackground(StudyUI.round(act,C_BG2,15,StudyUI.LINE));
+        TextView local = StudyUI.pill(act,"本机记录",C_TEAL);
+        flow.addView(local,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        TextView arrow=StudyUI.text(act,"⇄",23,C_TEAL,true);arrow.setGravity(Gravity.CENTER);
+        flow.addView(arrow,new LinearLayout.LayoutParams(dp(52),ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView cloud=StudyUI.pill(act,"私有 Gist",C_TEAL);
+        flow.addView(cloud,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        LinearLayout.LayoutParams flowSize=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);flowSize.topMargin=dp(12);intro.addView(flow,flowSize);
         body.addView(intro);
         LinearLayout credentials = StudyUI.panel(act);
-        credentials.setPadding(dp(14), dp(10), dp(14), dp(16));
+        credentials.setPadding(dp(15), dp(14), dp(15), dp(17));
+        credentials.setBackground(StudyUI.round(act,C_BG2,16,StudyUI.LINE));
         credentials.addView(StudyUI.eyebrow(act, "01 · 连接凭证", C_TEAL));
         LinearLayout.LayoutParams credentialSize = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -195,6 +209,7 @@ public class SyncView {
 
         // Sync actions are deliberately separate from entering credentials.
         LinearLayout actions = StudyUI.panel(act);
+        actions.setBackground(StudyUI.round(act,C_BG2,16,StudyUI.LINE));
         actions.addView(StudyUI.eyebrow(act, "02 · 选择同步方向", C_AMBER));
         actions.addView(StudyUI.text(act, "合并学习记录，不用手动覆盖本地进度。", 14, C_FG2, false));
         LinearLayout.LayoutParams actionSize = new LinearLayout.LayoutParams(
@@ -202,16 +217,17 @@ public class SyncView {
         actionSize.topMargin = dp(12);
         body.addView(actions, actionSize);
         LinearLayout row = new LinearLayout(act);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(20), 0, 0);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(12), 0, 0);
 
         btnPush = button("上传到云端", C_TEAL, StudyUI.BG);
         btnPush.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doPush(); }
         });
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                0, dp(48), 1f);
-        plp.setMargins(0, 0, dp(6), 0);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        plp.setMargins(0, dp(4), 0, 0);
+        row.addView(StudyUI.text(act,"上传 · 合并本机记录到私有备份",12,C_FG2,false));
         row.addView(btnPush, plp);
 
         btnPull = button("从云端恢复", C_BG3, C_FG);
@@ -219,8 +235,10 @@ public class SyncView {
             @Override public void onClick(View v) { doPull(); }
         });
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(
-                0, dp(48), 1f);
-        qlp.setMargins(dp(6), 0, 0, 0);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        qlp.setMargins(0, dp(4), 0, 0);
+        TextView pullHint = StudyUI.text(act,"恢复 · 将已备份的记录合并回本机",12,C_FG2,false);
+        pullHint.setPadding(0,dp(13),0,0);row.addView(pullHint);
         row.addView(btnPull, qlp);
         actions.addView(row);
         operationProgress = StudyUI.progress(act);
@@ -234,7 +252,8 @@ public class SyncView {
         tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_FG2);
         tvStatus.setLineSpacing(dp(5), 1f);
-        tvStatus.setPadding(dp(2), dp(16), dp(2), dp(4));
+        tvStatus.setPadding(dp(12), dp(13), dp(12), dp(12));
+        tvStatus.setBackground(StudyUI.round(act,C_BG,11,StudyUI.LINE));
         tvStatus.setText("填好 Token 后点「上传到云端」。");
         actions.addView(tvStatus);
 

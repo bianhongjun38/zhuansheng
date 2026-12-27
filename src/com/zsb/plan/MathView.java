@@ -138,7 +138,7 @@ public class MathView {
             tabBtn[i].setTextColor(on?C_BG:C_FG2);
             tabBtn[i].setTypeface(Typeface.create(on?"sans-serif-medium":"sans-serif",Typeface.NORMAL));
             tabBtn[i].setSelected(on);
-            tabBtn[i].setBackground(StudyUI.touch(act,on?accent:C_BG2,13,on?0:C_LINE));
+            tabBtn[i].setBackground(StudyUI.touch(act,on?C_FG:C_BG2,23,on?0:C_LINE));
         }
         body.removeAllViews();
         TextView section=StudyUI.eyebrow(act,tab==0?"01 / 图像实验室":tab==1?"02 / 公式手册":"03 / 求导训练",tabAccent(tab));
@@ -153,14 +153,15 @@ public class MathView {
     private LinearLayout card(String title){return card(title,tabAccent(tab));}
 
     private LinearLayout card(String title,int accent) {
-        LinearLayout c=StudyUI.hero(act,accent);
-        c.setPadding(dp(14),dp(15),dp(14),dp(15));
+        LinearLayout c=new LinearLayout(act);c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(StudyUI.round(act,C_BG2,16,0));
+        c.setPadding(dp(14),dp(13),dp(14),dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
         c.setLayoutParams(lp);
         if (title != null) {
-            TextView t=StudyUI.text(act,title,18,C_FG,true);
+            TextView t=StudyUI.display(act,title,20,C_FG);
             t.setPadding(0,0,0,dp(9));
             if(android.os.Build.VERSION.SDK_INT>=28)t.setAccessibilityHeading(true);
             c.addView(t);
@@ -647,6 +648,7 @@ public class MathView {
 
         // Keep the actual graph visible before the optional large reference panels.
         LinearLayout c2=card("函数图像",StudyUI.TEAL);
+        c2.addView(StudyUI.eyebrow(act,"坐标实验 · 实际可视化",C_TEAL));
         c2.addView(StudyUI.text(act,"拖动平移 · 双指缩放 · 开启切线后点图取值",12,C_FG2,false));
         LinearLayout legend=new LinearLayout(act);legend.setGravity(Gravity.CENTER_VERTICAL);
         legend.setPadding(0,dp(8),0,dp(9));
@@ -696,7 +698,7 @@ public class MathView {
 
         tvPlotInfo = new TextView(act);
         tvPlotInfo.setTextSize(13);
-        tvPlotInfo.setTextColor(C_FG2);tvPlotInfo.setBackground(StudyUI.wash(act,StudyUI.TEAL,12));
+        tvPlotInfo.setTextColor(C_FG2);tvPlotInfo.setBackground(StudyUI.round(act,StudyUI.mix(C_BG2,C_TEAL,.07f),12,0));
         tvPlotInfo.setPadding(dp(12),dp(12),dp(12),dp(12));
         tvPlotInfo.setLineSpacing(dp(3), 1f);
         c3.addView(tvPlotInfo);
@@ -876,7 +878,7 @@ public class MathView {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(12),dp(8),dp(12),dp(12));
-        row.setBackground(StudyUI.touch(act,C_BG3,13,C_LINE));
+        row.setBackground(StudyUI.touch(act,C_BG,14,0));
         row.setOnClickListener(v->{exprText=r.expr;tab=0;render();});
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -889,7 +891,7 @@ public class MathView {
         TextView name = new TextView(act);
         name.setText(r.name);
         name.setTextSize(14);
-        name.setTextColor(C_FG);name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setTextColor(C_FG);name.setTypeface(Typeface.create("serif",Typeface.NORMAL));
         head.addView(name, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -940,6 +942,7 @@ public class MathView {
         if (quizF == null) nextQuiz();
 
         LinearLayout c1=card("算它的导数",StudyUI.AMBER);
+        c1.addView(StudyUI.eyebrow(act,"练习记录  ·  求导",C_AMBER));
         LinearLayout stats=new LinearLayout(act);stats.setGravity(Gravity.CENTER_VERTICAL);
         stats.addView(StudyUI.pill(act,"本轮 "+quizAll+" 题",StudyUI.BLUE));
         TextView score=StudyUI.numeral(act,quizAll>0?(quizRight*100/quizAll)+"%":"—",31,C_AMBER);
@@ -1000,8 +1003,10 @@ public class MathView {
         body.addView(c1);
 
         if (!quizMsg.isEmpty()) {
-            LinearLayout c2=card("结果",quizMsg.startsWith("✓")?C_TEAL:C_RED);
-            c2.addView(StudyUI.eyebrow(act,"本次答案反馈",quizMsg.startsWith("✓")?C_TEAL:C_RED));
+            int tone=quizMsg.startsWith("✓")?C_TEAL:C_RED;
+            LinearLayout c2=card("结果",tone);
+            c2.setBackground(StudyUI.round(act,StudyUI.mix(C_BG2,tone,.075f),16,0));
+            c2.addView(StudyUI.eyebrow(act,"本次答案反馈",tone));
             TextView t = new TextView(act);
             t.setText(quizMsg);
             t.setTextSize(13);
