@@ -7,11 +7,14 @@ uses Android's ordinary signature-checked adb install -r for the new APK.
 The workflow separately verifies APK certificate, package, version and assets.
 """
 import argparse
+import csv
+import io
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from xml.etree import ElementTree as ET
@@ -290,6 +293,146 @@ class UpgradeSmoke(ui.Smoke):
         self.step("new native wrong library retains old question and count", question_id=question["id"])
         return root
 
+    @staticmethod
+    def atlas_normal(text):
+        return re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]", "", text).lower()
+
+    def atlas_a11y_frame(self):
+        # WebView continuously emits accessibility events on some Android 34
+        # guests. Standard uiautomator's idle wait may fail despite visibly
+        # rendered content. Try both variants, with unique paths, only here;
+        # keep native-app assertions on the ordinary accessibility driver.
+        if self.atlas_xml_mode is False:
+            return None
+        modes = ("--compressed", "") if self.atlas_xml_mode is None else (self.atlas_xml_mode,)
+        for mode in modes:
+            self.dump_count += 1
+            path = f"/data/local/tmp/official-atlas-ci-{self.dump_count}.xml"
+            try:
+                cmd = ["shell", "uiautomator", "dump"] + ([mode] if mode else []) + [path]
+                self.adb(*cmd, timeout=20)
+                xml = self.adb("exec-out", "cat", path, timeout=8, binary=True)
+                root = ET.fromstring(xml)
+                visible = []
+                for web in self.nodes(root):
+                    if not web.get("class", "").endswith("WebView"):
+                        continue
+                    for n in web.iter("node"):
+                        l, t, r, b = ui.bounds(n)
+                        if r <= l or b <= t or t >= self.height or b <= 0:
+                            continue
+                        for label in ui.labels(n):
+                            visible.append((label, (l, t, r, b), n.get("clickable") == "true"))
+                if len(visible) >= 5:
+                    self.atlas_xml_mode = mode
+                    return visible
+            except (ui.Infrastructure, ET.ParseError):
+                pass
+        self.atlas_xml_mode = False
+        return None
+
+    def atlas_ocr_frame(self, psm):
+        # OCR is a screenshot-only fallback, not an injected JS/DOM or storage
+        # query. Coordinates come from the observed screenshot, never assumed
+        # tap points; the exact APK and guest offline/foreground gates remain.
+        if not self.foreground():
+            raise ui.Infrastructure("Atlas app is no longer foreground")
+        png = self.adb("exec-out", "screencap", "-p", binary=True)
+        if not png.startswith(ui.PNG):
+            raise ui.Infrastructure("Atlas screenshot unavailable")
+        try:
+            proc = subprocess.run(
+                ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng",
+                 "--psm", str(psm), "tsv"],
+                input=png, capture_output=True, timeout=28, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ui.Infrastructure("Hosted WebView screenshot OCR unavailable") from None
+        if proc.returncode != 0:
+            raise ui.Infrastructure("Hosted WebView OCR language/runtime failed")
+        grouped = {}
+        data = proc.stdout.decode("utf-8", errors="replace")
+        for row in csv.DictReader(io.StringIO(data), delimiter="\t"):
+            try:
+                if row["level"] != "5" or float(row["conf"]) < 18:
+                    continue
+                label = row["text"].strip()
+                if not label:
+                    continue
+                l, t = int(row["left"]), int(row["top"])
+                r, b = l + int(row["width"]), t + int(row["height"])
+                if not (0 <= l < r <= self.width and 0 <= t < b <= self.height):
+                    continue
+                key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
+                grouped.setdefault(key, []).append((label, (l, t, r, b)))
+            except (KeyError, ValueError, TypeError):
+                continue
+        lines = []
+        for parts in grouped.values():
+            parts.sort(key=lambda p: p[1][0])
+            rect = (min(p[1][0] for p in parts), min(p[1][1] for p in parts),
+                    max(p[1][2] for p in parts), max(p[1][3] for p in parts))
+            lines.append((" ".join(p[0] for p in parts), rect, False))
+        return lines
+
+    def atlas_frame(self, force_ocr=False):
+        if not force_ocr:
+            rows = self.atlas_a11y_frame()
+            if rows:
+                self.atlas_method = "accessibility"
+                return rows
+        self.atlas_method = "screenshot_ocr"
+        # Sparse text is ideal for card tiles; alternate page segmentation if
+        # a complex illustration confused OCR. Screens/images stay in memory.
+        self.atlas_ocr_attempt += 1
+        return self.atlas_ocr_frame(6 if self.atlas_ocr_attempt % 3 == 0 else 11)
+
+    def atlas_wait(self, predicate, name, seconds=90):
+        deadline = time.monotonic() + seconds
+        rounds = 0
+        while time.monotonic() < deadline and rounds < 8:
+            rounds += 1
+            # Even if a partial accessibility hierarchy exists, it may omit
+            # the rendered control. Confirm through the actual pixels too.
+            rows = self.atlas_frame(force_ocr=rounds > 2)
+            if predicate(rows):
+                return rows
+            time.sleep(.75)
+        raise ui.AssertionFailure("Could not verify visible " + name)
+
+    def atlas_text(self, rows):
+        return self.atlas_normal(" ".join(row[0] for row in rows))
+
+    def atlas_find(self, rows, text):
+        key = self.atlas_normal(text)
+        matches = [row for row in rows if self.atlas_normal(row[0]) == key
+                   and 0 < row[1][0] < row[1][2] <= self.width
+                   and int(self.height * .04) < row[1][1] < row[1][3] < int(self.height * .96)]
+        if not matches:
+            return None
+        # Prefer semantic buttons, then their larger rendered label. Exact
+        # "出发" excludes the "你从哪里出发" legend.
+        return sorted(matches, key=lambda row: (not row[2],
+                      -((row[1][2] - row[1][0]) * (row[1][3] - row[1][1]))))[0]
+
+    def atlas_tap(self, row, meaning):
+        check(row is not None, "Missing visible Atlas control: " + meaning)
+        l, t, r, b = row[1]
+        x, y = (l+r)//2, (t+b)//2
+        check(0 < x < self.width and 0 < y < self.height, "Atlas control outside screen")
+        self.touch("tap", x, y)
+
+    def atlas_scroll(self, down=True):
+        x = self.width // 3
+        top, bottom = int(self.height * .30), int(self.height * .86)
+        self.touch("swipe", x, bottom if down else top, x, top if down else bottom, 450)
+        time.sleep(.65)
+
+    def atlas_catalog_header(self, rows):
+        text = self.atlas_text(rows)
+        headings = ("每个词" in text and ("都有一幅画" in text or "图鉴" in text))
+        controls = ("搜索单词" in text or "所有难度" in text or "所有主题" in text)
+        return "7298" in text and headings and controls
+
     def verify_atlas(self, root):
         self.offline()
         self.tap_exact(root, "雅思")
@@ -297,36 +440,97 @@ class UpgradeSmoke(ui.Smoke):
                                    "full atlas catalog entry")
         check(self.best(root, lambda v: "词图资源不可用" in v) is None, "Full atlas missing")
         self.tap_node(entry, "offline word atlas catalog")
-        # A fresh profile may show first-time onboarding before catalog.
-        root = self.wait(lambda r: self.best(r, lambda v: "出发" in v or "7298" in v
-                         or "7,298" in v or "词图大全" in v) is not None
-                         and any(n.get("class", "").endswith("WebView") for n in self.nodes(r)),
-                         "offline WebView content", seconds=70)
-        start = self.best(root, lambda v: v.startswith("出发") and len(v) < 16)
-        if start is not None:
-            self.tap_node(start, "atlas onboarding")
-            root = self.wait(lambda r: self.best(r, lambda v: v == "词图大全"
-                             or v == "词图" or "全部词汇" in v or "7,298" in v) is not None,
-                             "atlas post-onboarding content", seconds=60)
-            tab = self.best(root, lambda v: v in ("词图大全", "词图"))
-            if tab is not None:
-                self.tap_node(tab, "atlas catalog tab")
-                root = self.tree()
-        check(any(n.get("class", "").endswith("WebView") for n in self.nodes(root)),
-              "Atlas offline WebView missing")
-        # Reject a blank native shell: actual Web content or catalog words,
-        # not a mere native title, must be present.
-        web_nodes = []
-        for web in self.nodes(root):
-            if web.get("class", "").endswith("WebView"):
-                web_nodes.extend(list(web.iter("node")))
-        text = [x for node in web_nodes for x in ui.labels(node)]
-        check(len(text) >= 5 and any(re.search(r"[A-Za-z]{2,}|[\u4e00-\u9fff]{2,}", t) for t in text),
-              "Offline atlas content not loaded")
+        self.atlas_xml_mode = None
+        self.atlas_ocr_attempt = 0
+        self.atlas_method = "accessibility"
+
+        def onboarding(rows):
+            text = self.atlas_text(rows)
+            return (("欢迎来到雅思词图" in text or "雅思词图" in text)
+                    and "7298" in text and "b1" in text
+                    and ("出发" in text or "点亮" in text))
+
+        rows = self.atlas_wait(lambda r: onboarding(r) or self.atlas_catalog_header(r),
+                               "offline IELTS onboarding or catalog")
+        if onboarding(rows):
+            self.capture("new-atlas-onboarding")
+            start = self.atlas_find(rows, "出发")
+            for _ in range(4):
+                if start is not None:
+                    break
+                self.atlas_scroll()
+                rows = self.atlas_frame()
+                start = self.atlas_find(rows, "出发")
+            if start is None:
+                rows = self.atlas_wait(lambda r: self.atlas_find(r, "出发") is not None,
+                                       "onboarding Start button", seconds=45)
+                start = self.atlas_find(rows, "出发")
+            self.atlas_tap(start, "出发")
+            self.step("actual fresh Atlas onboarding completed", method=self.atlas_method)
+            # Native entry opens #/atlas. A future Atlas could redirect home
+            # on onboarding; allow only a recognized explicit 图鉴 tab.
+            rows = self.atlas_wait(lambda r: self.atlas_catalog_header(r)
+                                   or (not onboarding(r) and self.atlas_find(r, "图鉴") is not None),
+                                   "catalog after onboarding")
+            if not self.atlas_catalog_header(rows):
+                self.atlas_tap(self.atlas_find(rows, "图鉴"), "图鉴")
+        rows = self.atlas_wait(self.atlas_catalog_header, "7,298-word catalog header")
         self.capture("new-atlas-offline")
-        self.step("full local IELTS content opens with airplane/Wi-Fi/data offline")
-        self.tap_node(self.exact(root, "✕", "关闭"), "leave atlas")
-        return self.wait(lambda r: self.exact(r, "词汇塔") is not None, "navigation after atlas")
+        header_method = self.atlas_method
+
+        # Compare displayed entries to the actual preserved candidate APK's
+        # first unfiltered vocabulary entries, not merely a shell/header.
+        with ZipFile(self.candidate) as z:
+            index = json.loads(z.read("assets/atlas/atlas/index.json"))
+        check(index["count"] == 7298 and len(index["words"]) == 7298,
+              "Candidate Atlas vocabulary count mismatch")
+        actual_words = {w[1].lower(): w[0] for w in index["words"][:60]
+                        if re.fullmatch(r"[A-Za-z]{4,}", w[1])}
+        actual_words.pop("word", None)
+        actual_words.pop("atlas", None)
+        actual_words.pop("today", None)
+
+        def tiles(rows):
+            # Standalone ASCII lexical matches avoid counting a substring of
+            # English UI copy as a real entry. At least two independently
+            # observed words from the APK index must appear together.
+            text = " ".join(row[0] for row in rows).lower()
+            return sorted({wid for word, wid in actual_words.items()
+                           if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", text)})
+
+        found = tiles(rows)
+        for _ in range(5):
+            if len(found) >= 2:
+                break
+            self.atlas_scroll()
+            rows = self.atlas_frame()
+            found = tiles(rows)
+        if len(found) < 2:
+            rows = self.atlas_wait(lambda r: len(tiles(r)) >= 2,
+                                   "two real rendered vocabulary tiles", seconds=50)
+            found = tiles(rows)
+        check(len(found) >= 2, "Catalog did not render multiple known word entries")
+        self.capture("new-atlas-words")
+        self.offline()
+        self.step("full local IELTS content opens with airplane/Wi-Fi/data offline",
+                  count=7298, header_method=header_method, word_method=self.atlas_method,
+                  word_ids=found[:6])
+        # Native toolbar can be obscured by a full-screen WebView. Android
+        # Back is a real dialog dismissal, not a force-stop or state change.
+        # Require native-specific tab labels and no surviving WebView.
+        for _ in range(2):
+            self.touch("keyevent", "4")
+            try:
+                root = self.tree()
+            except ui.Infrastructure:
+                continue
+            if self.exact(root, "词汇塔") is not None and self.exact(root, "雅思") is not None:
+                check(not any(n.get("class", "").endswith("WebView") for n in self.nodes(root)),
+                      "Atlas dialog still obscures native navigation")
+                self.step("Android Back returns from Atlas to native navigation")
+                return root
+        raise ui.AssertionFailure("Could not return from Atlas to native navigation")
+
 
     def verify_tower(self, root, prior_state):
         self.tap_exact(root, "词汇塔")
