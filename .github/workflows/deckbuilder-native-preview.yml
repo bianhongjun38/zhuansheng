@@ -375,12 +375,36 @@ jobs:
               print("emulator:", line[:400])
           BOOTLOG
               fi
-              "$adb" devices || true
+              timeout --kill-after=2s 8s "$adb" devices || true
             fi
             if [ -n "$pid" ]; then
-              timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
-              kill "$pid" >/dev/null 2>&1 || true
-              wait "$pid" >/dev/null 2>&1 || true
+              # The actual UI test result and JSON already exist. A previous
+              # hosted emulator ignored shutdown and the unbounded bash wait
+              # held the job until cancellation, losing valid UI evidence.
+              # Bound every grace interval; never wait for a stuck emulator.
+              echo "Hosted disposable emulator cleanup begins (UI exit $rc)."
+              timeout --kill-after=2s 8s "$adb" -s "$serial" emu kill >/dev/null 2>&1 &
+              shutdown_pid=$!
+              for attempt in $(seq 1 10); do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 1
+              done
+              if kill -0 "$pid" 2>/dev/null; then
+                kill -TERM "$pid" >/dev/null 2>&1 || true
+                for attempt in $(seq 1 5); do
+                  kill -0 "$pid" 2>/dev/null || break
+                  sleep 1
+                done
+              fi
+              if kill -0 "$pid" 2>/dev/null; then
+                echo "::warning::Hosted disposable emulator did not terminate during grace period; forcing its own process to stop."
+                kill -KILL "$pid" >/dev/null 2>&1 || true
+              fi
+              # Both child streams are redirected. Detach without blocking;
+              # the GitHub-hosted job also cleans up any remaining processes.
+              disown "$shutdown_pid" >/dev/null 2>&1 || true
+              disown "$pid" >/dev/null 2>&1 || true
+              echo "Hosted emulator cleanup bounded path finished; returning UI exit $rc."
             fi
             exit "$rc"
           }
@@ -508,6 +532,7 @@ jobs:
           rc=$?
           set -e
           printf 'script_exit=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          echo "Hosted UI script returned exit $rc; evidence finalization follows bounded emulator shutdown."
           exit "$rc"
 
       - name: Finalize restricted independent lane evidence
