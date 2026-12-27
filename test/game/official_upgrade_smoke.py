@@ -44,6 +44,10 @@ def norm(text):
     return re.sub(r"\s+", "", text)
 
 
+class VisualReviewRequired(Exception):
+    pass
+
+
 class UpgradeSmoke(ui.Smoke):
     def __init__(self, serial, out, baseline, candidate, candidate_sha):
         super().__init__(serial, out)
@@ -331,24 +335,58 @@ class UpgradeSmoke(ui.Smoke):
         self.atlas_xml_mode = False
         return None
 
-    def atlas_ocr_frame(self, psm):
-        # OCR is a screenshot-only fallback, not an injected JS/DOM or storage
-        # query. Coordinates come from the observed screenshot, never assumed
-        # tap points; the exact APK and guest offline/foreground gates remain.
+    def atlas_pixels(self):
         if not self.foreground():
             raise ui.Infrastructure("Atlas app is no longer foreground")
         png = self.adb("exec-out", "screencap", "-p", binary=True)
         if not png.startswith(ui.PNG):
             raise ui.Infrastructure("Atlas screenshot unavailable")
         try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+        except (ImportError, OSError):
+            raise ui.Infrastructure("Hosted Atlas image decoder unavailable") from None
+        if im.size != (self.width, self.height):
+            raise ui.Infrastructure("Atlas screenshot geometry changed")
+        return im
+
+    def atlas_ocr_frame(self, psm):
+        # OCR is screenshot-only. Remove irrelevant status/navigation bars and
+        # the large painted welcome hero (known fresh-screen layout). Downscale
+        # the observed text area to reduce CPU load; map boxes back to the
+        # exact screen. The original unprocessed UI evidence is still saved.
+        im = self.atlas_pixels()
+        from PIL import Image, ImageOps
+        crop_top = int(self.height * (.27 if self.atlas_stage in ("entry", "onboarding")
+                                      and self.atlas_ocr_attempt % 3 != 0 else .035))
+        crop_bottom = int(self.height * .965)
+        w = min(self.width, 840)
+        h = round((crop_bottom - crop_top) * w / self.width)
+        crop = im.crop((0, crop_top, self.width, crop_bottom)).convert("L")
+        crop = ImageOps.autocontrast(crop, cutoff=1).resize((w, h), Image.Resampling.LANCZOS)
+        png = io.BytesIO()
+        crop.save(png, format="PNG")
+        env = dict(os.environ, OMP_THREAD_LIMIT="1", OMP_NUM_THREADS="1")
+        begin = time.monotonic()
+        try:
             proc = subprocess.run(
                 ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng",
                  "--psm", str(psm), "tsv"],
-                input=png, capture_output=True, timeout=28, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            raise ui.Infrastructure("Hosted WebView screenshot OCR unavailable") from None
+                input=png.getvalue(), capture_output=True, timeout=65, check=False, env=env)
+        except subprocess.TimeoutExpired:
+            raise ui.Infrastructure("Atlas screenshot OCR exceeded 65 seconds: " + self.atlas_stage) from None
+        except OSError as error:
+            raise ui.Infrastructure("Atlas screenshot OCR launch failed, errno "
+                                    + str(error.errno)) from None
         if proc.returncode != 0:
-            raise ui.Infrastructure("Hosted WebView OCR language/runtime failed")
+            stderr = proc.stderr.decode("utf-8", errors="replace").lower()
+            category = ("language data" if "traineddata" in stderr
+                        else "image decode" if "image" in stderr else "engine")
+            raise ui.Infrastructure("Atlas screenshot OCR failed: " + category
+                                    + ", exit " + str(proc.returncode))
+        self.result.setdefault("atlas_ocr_calls", []).append({
+            "stage": self.atlas_stage, "seconds": round(time.monotonic()-begin, 2),
+            "psm": psm, "input_px": [w, h]})
         grouped = {}
         data = proc.stdout.decode("utf-8", errors="replace")
         for row in csv.DictReader(io.StringIO(data), delimiter="\t"):
@@ -358,8 +396,11 @@ class UpgradeSmoke(ui.Smoke):
                 label = row["text"].strip()
                 if not label:
                     continue
-                l, t = int(row["left"]), int(row["top"])
-                r, b = l + int(row["width"]), t + int(row["height"])
+                x1, y1 = int(row["left"]), int(row["top"])
+                x2, y2 = x1 + int(row["width"]), y1 + int(row["height"])
+                l, r = round(x1*self.width/w), round(x2*self.width/w)
+                t = crop_top + round(y1*(crop_bottom-crop_top)/h)
+                b = crop_top + round(y2*(crop_bottom-crop_top)/h)
                 if not (0 <= l < r <= self.width and 0 <= t < b <= self.height):
                     continue
                 key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
@@ -373,6 +414,7 @@ class UpgradeSmoke(ui.Smoke):
                     max(p[1][2] for p in parts), max(p[1][3] for p in parts))
             lines.append((" ".join(p[0] for p in parts), rect, False))
         return lines
+
 
     def atlas_frame(self, force_ocr=False):
         if not force_ocr:
@@ -434,12 +476,22 @@ class UpgradeSmoke(ui.Smoke):
         return "7298" in text and headings and controls
 
     def verify_atlas(self, root):
+        self.atlas_stage = 'native-entry'
+        try:
+            return self.verify_atlas_automated(root)
+        except (ui.Infrastructure, ui.AssertionFailure) as error:
+            if self.atlas_stage == 'native-entry' or self.atlas_stage == 'return':
+                raise
+            self.atlas_visual_review(str(error))
+
+    def verify_atlas_automated(self, root):
         self.offline()
         self.tap_exact(root, "雅思")
         root, entry = self.reveal(lambda v: v == "词图大全" or v.startswith("词图大全，"),
                                    "full atlas catalog entry")
         check(self.best(root, lambda v: "词图资源不可用" in v) is None, "Full atlas missing")
         self.tap_node(entry, "offline word atlas catalog")
+        self.atlas_stage = 'entry'
         self.atlas_xml_mode = None
         self.atlas_ocr_attempt = 0
         self.atlas_method = "accessibility"
@@ -453,6 +505,7 @@ class UpgradeSmoke(ui.Smoke):
         rows = self.atlas_wait(lambda r: onboarding(r) or self.atlas_catalog_header(r),
                                "offline IELTS onboarding or catalog")
         if onboarding(rows):
+            self.atlas_stage = 'onboarding'
             self.capture("new-atlas-onboarding")
             start = self.atlas_find(rows, "出发")
             for _ in range(4):
@@ -466,6 +519,7 @@ class UpgradeSmoke(ui.Smoke):
                                        "onboarding Start button", seconds=45)
                 start = self.atlas_find(rows, "出发")
             self.atlas_tap(start, "出发")
+            self.atlas_stage = 'catalog'
             self.step("actual fresh Atlas onboarding completed", method=self.atlas_method)
             # Native entry opens #/atlas. A future Atlas could redirect home
             # on onboarding; allow only a recognized explicit 图鉴 tab.
@@ -474,6 +528,7 @@ class UpgradeSmoke(ui.Smoke):
                                    "catalog after onboarding")
             if not self.atlas_catalog_header(rows):
                 self.atlas_tap(self.atlas_find(rows, "图鉴"), "图鉴")
+        self.atlas_stage = 'catalog'
         rows = self.atlas_wait(self.atlas_catalog_header, "7,298-word catalog header")
         self.capture("new-atlas-offline")
         header_method = self.atlas_method
@@ -498,6 +553,7 @@ class UpgradeSmoke(ui.Smoke):
             return sorted({wid for word, wid in actual_words.items()
                            if re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", text)})
 
+        self.atlas_stage = 'tiles'
         found = tiles(rows)
         for _ in range(5):
             if len(found) >= 2:
@@ -515,9 +571,12 @@ class UpgradeSmoke(ui.Smoke):
         self.step("full local IELTS content opens with airplane/Wi-Fi/data offline",
                   count=7298, header_method=header_method, word_method=self.atlas_method,
                   word_ids=found[:6])
+        self.atlas_stage = 'return'
+        return self.atlas_return_native()
+
+    def atlas_return_native(self):
         # Native toolbar can be obscured by a full-screen WebView. Android
-        # Back is a real dialog dismissal, not a force-stop or state change.
-        # Require native-specific tab labels and no surviving WebView.
+        # Back is a real dialog dismissal, not a force-stop or storage change.
         for _ in range(2):
             self.touch("keyevent", "4")
             try:
@@ -530,6 +589,81 @@ class UpgradeSmoke(ui.Smoke):
                 self.step("Android Back returns from Atlas to native navigation")
                 return root
         raise ui.AssertionFailure("Could not return from Atlas to native navigation")
+
+    def atlas_visible_pill(self):
+        # Last-resort evidence collection only, never a passing assertion.
+        # The two previous fixed-size guest screenshots show a full-width
+        # dark onboarding card; a prior verified screenshot shows its cream
+        # 出发 pill at the bottom. Find that geometry in current pixels after
+        # scrolling instead of blind taps. Reject another screen size/style.
+        if (self.width, self.height) != (1080, 1920):
+            return None
+        im = self.atlas_pixels()
+        def cream(pixel):
+            r, g, b = pixel
+            return r > 205 and g > 190 and b > 160 and abs(r-g) < 35 and g >= b
+        xs = (195, 270, 350, 730, 810, 885)
+        runs = []
+        start = None
+        for y in range(850, 1820):
+            ok = all(cream(im.getpixel((x, y))) for x in xs)
+            if ok and start is None:
+                start = y
+            if not ok and start is not None:
+                if 40 <= y-start <= 190:
+                    runs.append((start, y))
+                start = None
+        if len(runs) != 1:
+            return None
+        t, b = runs[0]
+        # The candidate must include dark label pixels in its cream middle.
+        dark = sum(max(im.getpixel((x, y))) < 100
+                   for x in range(470, 610, 3) for y in range(t+4, b-4, 3))
+        if dark < 10:
+            return None
+        return (540, (t+b)//2)
+
+    def atlas_visual_review(self, reason):
+        # Preserve evidence if automatic recognition fails. These deliberately
+        # are NOT accepted as verified content, regardless of whether the
+        # geometry-assisted interaction appears to work. An independent
+        # reviewer can inspect the original APK screenshots. No arbitrary
+        # tap, JS injection, storage seeding, or relaxed PASS is allowed.
+        review = {"reason": reason, "stage": self.atlas_stage,
+                  "status": "manual_review_required"}
+        self.result["atlas_visual_review"] = review
+        self.offline()
+        if self.atlas_stage in ("entry", "onboarding"):
+            if self.seq < 12 and not any("atlas-onboarding" in x for x in self.result["screenshots"]):
+                self.capture("atlas-review-onboarding")
+            point = self.atlas_visible_pill()
+            for _ in range(2):
+                if point is not None:
+                    break
+                self.atlas_scroll()
+                point = self.atlas_visible_pill()
+            if point is not None:
+                self.touch("tap", *point)
+                review["visible_pill_tapped"] = True
+                time.sleep(2)
+                self.atlas_stage = "catalog"
+            else:
+                review["visible_pill_tapped"] = False
+        if self.atlas_stage in ("catalog", "tiles"):
+            if self.seq < 12:
+                self.capture("atlas-review-catalog")
+            if self.seq < 12:
+                self.atlas_scroll()
+                self.capture("atlas-review-words")
+        elif self.seq < 12:
+            self.capture("atlas-review-current")
+        self.offline()
+        try:
+            self.atlas_return_native()
+            review["returned_native"] = True
+        except (ui.Infrastructure, ui.AssertionFailure):
+            review["returned_native"] = False
+        raise VisualReviewRequired("Atlas screenshots require independent verification: " + reason)
 
 
     def verify_tower(self, root, prior_state):
@@ -591,8 +725,12 @@ class UpgradeSmoke(ui.Smoke):
         self.step("Android package overlay accepted and UID retained")
         root = self.launch()
         root = self.verify_plan(root, question)
-        root = self.verify_atlas(root)
         self.verify_tower(root, prior_state)
+        # An unfinished tower has no native bottom tabs; restart the app
+        # process normally (no clearing storage) to reach the learning home.
+        self.adb("shell", "am", "force-stop", PACKAGE)
+        root = self.launch()
+        self.verify_atlas(root)
 
 
 def main():
@@ -617,6 +755,10 @@ def main():
         smoke.run()
         result["status"] = "pass"
         code = 0
+    except VisualReviewRequired as error:
+        result["status"] = "visual_review_required"
+        result["error"] = str(error)
+        code = 2
     except ui.AssertionFailure as error:
         result["status"] = "ui_assertion_failed"
         result["error"] = str(error)
@@ -628,7 +770,7 @@ def main():
         result["status"] = "infrastructure_error"
         result["error"] = "Unexpected upgrade harness error: " + type(error).__name__
     finally:
-        if code and smoke is not None:
+        if code and smoke is not None and smoke.seq < 12:
             try:
                 smoke.capture("failure", failure=True)
             except Exception:

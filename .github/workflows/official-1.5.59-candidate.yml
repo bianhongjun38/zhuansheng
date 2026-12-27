@@ -278,7 +278,11 @@ jobs:
           # stays offline; OCR reads synthetic-screen PNGs without injection.
           sudo apt-get -o Acquire::Retries=3 update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-            libpulse0 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+            libpulse0 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-pil
+          # Use the distro interpreter for the distro Pillow package, including
+          # the actual offline-smoke invocation below (avoid toolcache/pip drift).
+          test -x /usr/bin/python3
+          /usr/bin/python3 -c 'from PIL import Image, ImageOps; assert Image.Resampling.LANCZOS is not None'
           command -v tesseract >/dev/null
           tesseract --version | head -n 1
           languages="$(tesseract --list-langs)"
@@ -444,7 +448,7 @@ jobs:
           echo "Fresh Android 34 guest verified offline. Upgrade script owns both installations."
           phase=ui-script
           set +e
-          python3 test/game/official_upgrade_smoke.py --serial "$serial" --out "$out" \
+          /usr/bin/python3 test/game/official_upgrade_smoke.py --serial "$serial" --out "$out" \
             --baseline-apk "$RUNNER_TEMP/official-upgrade-input/baseline-v1.5.58.apk" \
             --candidate-apk "$VERIFIED_APK" --candidate-sha256 "$CANDIDATE_SHA256"
           rc=$?
