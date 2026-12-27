@@ -34,6 +34,9 @@ public class RecallAudit {
     static Plan plan;
 
     public static void main(String[] a) throws Exception {
+        // verify.py supplies the audit directory. Standalone use also avoids the tracked root PNGs.
+        File outDir = new File(a.length > 0 && !a[0].trim().isEmpty() ? a[0] : "build/audit");
+        java.nio.file.Files.createDirectories(outDir.toPath());
         System.out.println("▶ 今日必背置顶卡");
 
         String raw = new String(java.nio.file.Files.readAllBytes(
@@ -108,7 +111,7 @@ public class RecallAudit {
         System.out.println("    全部 " + plan.recall.size() + " 章共 " + wrapped + " 个显示行");
 
         // ── 4. 画出来看 ────────────────────────────────
-        render();
+        render(outDir);
 
         System.out.println();
         System.out.println("  通过 " + pass + " 项，失败 " + fail + " 项");
@@ -178,7 +181,7 @@ public class RecallAudit {
         return m;
     }
 
-    static void render() throws Exception {
+    static void render(File outDir) throws Exception {
         // 画"最挤的一天"和"最早的一天"，看极值
         int busiest = 0, bl = -1;
         for (int i = 0; i < plan.days.size(); i++) {
@@ -187,12 +190,14 @@ public class RecallAudit {
             for (String c : cs) l += plan.recall.get(c).points.size() + 1;
             if (l > bl) { bl = l; busiest = i; }
         }
-        drawDay(2, busiest, "recall-day-early.png");
-        drawDay(busiest, busiest, "recall-day-busy.png");
-        System.out.println("    已渲染 recall-day-early.png / recall-day-busy.png");
+        File early = new File(outDir, "recall-day-early.png");
+        File busy = new File(outDir, "recall-day-busy.png");
+        drawDay(2, busiest, early);
+        drawDay(busiest, busiest, busy);
+        System.out.println("    已渲染 " + early.getPath() + " / " + busy.getPath());
     }
 
-    static void drawDay(int earlyIdx, int busyIdx, String out) throws Exception {
+    static void drawDay(int earlyIdx, int busyIdx, File out) throws Exception {
         Plan.Day d = plan.days.get(busyIdx == -1 ? earlyIdx : busyIdx);
         List<String> chaps = recallChaps(busyIdx == -1 ? earlyIdx : busyIdx);
 
@@ -277,6 +282,6 @@ public class RecallAudit {
             y += 12;
         }
         g.dispose();
-        ImageIO.write(img, "png", new File(out));
+        ImageIO.write(img, "png", out);
     }
 }

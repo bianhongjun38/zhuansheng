@@ -24,6 +24,9 @@ public class PosViewAudit {
     static final int W = 360, PAD = 24, CARD_W = W - PAD * 2;
 
     public static void main(String[] a) throws Exception {
+        // verify.py supplies the audit directory. Standalone use also avoids the tracked root PNGs.
+        File outDir = new File(a.length > 0 && !a[0].trim().isEmpty() ? a[0] : "build/audit");
+        java.nio.file.Files.createDirectories(outDir.toPath());
         System.out.println("▶ 词性题排版（英文主体 / 选项带中文）");
 
         // 实机两档字号：题干 22sp，副信息 13sp，选项 15sp
@@ -65,7 +68,7 @@ public class PosViewAudit {
         }
         ok("带中文的选项放得下", wideOpt == 0, "超宽：" + wo);
 
-        render(fPrompt, fSub, fOpt);
+        render(fPrompt, fSub, fOpt, outDir);
 
         System.out.println();
         System.out.println("  通过 " + pass + " 项，失败 " + fail + " 项");
@@ -82,7 +85,7 @@ public class PosViewAudit {
         return m;
     }
 
-    static void render(Font fPrompt, Font fSub, Font fOpt) throws Exception {
+    static void render(Font fPrompt, Font fSub, Font fOpt, File outDir) throws Exception {
         int h = 620;
         BufferedImage img = new BufferedImage(W, h, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
@@ -126,7 +129,8 @@ public class PosViewAudit {
             y += 56;
         }
         g.dispose();
-        ImageIO.write(img, "png", new File("pos-question.png"));
-        System.out.println("    已渲染 pos-question.png");
+        File output = new File(outDir, "pos-question.png");
+        ImageIO.write(img, "png", output);
+        System.out.println("    已渲染 " + output.getPath());
     }
 }

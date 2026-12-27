@@ -25,6 +25,9 @@ public class BoardViewAudit {
     static final int W = 360, PAD = 24, CARD_W = W - PAD * 2;
 
     public static void main(String[] a) throws Exception {
+        // verify.py supplies the audit directory. Standalone use also avoids the tracked root PNGs.
+        File outDir = new File(a.length > 0 && !a[0].trim().isEmpty() ? a[0] : "build/audit");
+        java.nio.file.Files.createDirectories(outDir.toPath());
         System.out.println("▶ 登录页 / 排行榜排版");
 
         Font fName = new Font("Microsoft YaHei", Font.BOLD, 18);
@@ -200,8 +203,8 @@ public class BoardViewAudit {
         double crMe = contrast(0x3ECFAD, 0x20323A);
         ok("自己那行的高亮够明显", crMe >= 3.0, String.format("对比 %.1f", crMe));
 
-        renderLogin();
-        renderBoard(fName, fSub, fScore);
+        renderLogin(outDir);
+        renderBoard(fName, fSub, fScore, outDir);
 
         System.out.println();
         System.out.println("  通过 " + pass + " 项，失败 " + fail + " 项");
@@ -241,7 +244,7 @@ public class BoardViewAudit {
         return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
     }
 
-    static void renderLogin() throws Exception {
+    static void renderLogin(File outDir) throws Exception {
         int h = 560;
         BufferedImage img = new BufferedImage(W, h, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
@@ -308,11 +311,12 @@ public class BoardViewAudit {
         g.drawString("数据只在你和设备之间传输，不上报任何第三方。", PAD, 482);
 
         g.dispose();
-        ImageIO.write(img, "png", new File("login-page.png"));
-        System.out.println("    已渲染 login-page.png");
+        File output = new File(outDir, "login-page.png");
+        ImageIO.write(img, "png", output);
+        System.out.println("    已渲染 " + output.getPath());
     }
 
-    static void renderBoard(Font fName, Font fSub, Font fScore) throws Exception {
+    static void renderBoard(Font fName, Font fSub, Font fScore, File outDir) throws Exception {
         String[] names = {"小明", "一二三四五六七八九十一二三四五六七八九十",
                 "张三", "李四同学", "王五"};
         int[] scores = {186, 152, 152, 97, 61};
@@ -401,7 +405,8 @@ public class BoardViewAudit {
         }
 
         g.dispose();
-        ImageIO.write(img, "png", new File("eng-board.png"));
-        System.out.println("    已渲染 eng-board.png");
+        File output = new File(outDir, "eng-board.png");
+        ImageIO.write(img, "png", output);
+        System.out.println("    已渲染 " + output.getPath());
     }
 }

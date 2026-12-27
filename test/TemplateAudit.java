@@ -35,6 +35,9 @@ public class TemplateAudit {
     static final float FORMULA_SP = 12.5f, NAME_SP = 9.5f;
 
     public static void main(String[] a) throws Exception {
+        // verify.py supplies the audit directory. Standalone use also avoids the tracked root PNGs.
+        File outDir = new File(a.length > 0 && !a[0].trim().isEmpty() ? a[0] : "build/audit");
+        java.nio.file.Files.createDirectories(outDir.toPath());
         System.out.println("▶ 模板格子高度（不裁字 / 等高）");
 
         int cardW = PAGE_W - PAGE_PAD * 2 - CARD_PAD * 2;
@@ -104,7 +107,7 @@ public class TemplateAudit {
 
         System.out.println("    格宽 " + cellW + "dp，行高 " + java.util.Arrays.toString(rowH));
 
-        render(tpl, names, rowH, cellW);
+        render(tpl, names, rowH, cellW, outDir);
 
         System.out.println();
         System.out.println("  通过 " + pass + " 项，失败 " + fail + " 项");
@@ -129,7 +132,7 @@ public class TemplateAudit {
         return m;
     }
 
-    static void render(String[] tpl, String[] names, int[] rowH, int cellW) throws Exception {
+    static void render(String[] tpl, String[] names, int[] rowH, int cellW, File outDir) throws Exception {
         Font fExpr = new Font("Consolas", Font.PLAIN, 13);
         Font fName = new Font("Microsoft YaHei", Font.PLAIN, 10);
 
@@ -171,7 +174,8 @@ public class TemplateAudit {
             y += h + GAP;
         }
         g.dispose();
-        ImageIO.write(img, "png", new File("template-cells.png"));
-        System.out.println("    已渲染 template-cells.png");
+        File output = new File(outDir, "template-cells.png");
+        ImageIO.write(img, "png", output);
+        System.out.println("    已渲染 " + output.getPath());
     }
 }
