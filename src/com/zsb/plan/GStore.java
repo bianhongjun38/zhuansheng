@@ -10,8 +10,8 @@ import org.json.JSONObject;
  * 游戏存档。用 SharedPreferences 存一份 JSON，和项目其它模块一致。
  *
  * 存的东西刻意很少：金币、已获得的特殊词、打的第几层、累计答对/答错。
- * 牌库不存 —— 每场战斗现抽，避免存档膨胀，也让「这局拿到什么牌」
- * 变成纯粹的临场决策而不是读档优化。
+ * 旧问答战局兼容原存档；新牌组模式另存有限牌库和进行中战斗，
+ * 每次真实出牌、洗牌、掉落选择均按稳定战斗 ID 持久化。
  */
 public class GStore {
 
@@ -23,6 +23,13 @@ public class GStore {
     private static final String K_BATTLE_ENEMY = "battleEnemy";
     private static final String K_BATTLE_RESULT = "battleResult";
     private static final String K_BATTLE_COMPLETED = "lastCompletedBattleId";
+    // Additive finite deck schema; legacy quiz encounters/saves never acquire these keys.
+    private static final String K_DECK_RUN = "deckRunV1";
+    private static final String K_DECK_SCHEMA = "deckCombatSchema";
+    private static final String K_DECK_BATTLE = "deckBattleV1";
+    private static final String K_DECK_REWARD = "deckRewardV1";
+    private static final String K_DECK_LEGACY_ARCHIVE = "deckLegacyArchiveV1";
+    private static final String K_DECK_EVENT = "deckLastEventV1";
 
     public GStore(Context c) {
         sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
@@ -276,7 +283,7 @@ public class GStore {
             String previousNode = battleNode();
             String previousId = battleId();
             String previousEnemy = battleEnemyId();
-            if (hasBattleResult() || (!previousNode.isEmpty() && !previousNode.equals(node))
+            if (hasDeckBattle() || hasBattleResult() || (!previousNode.isEmpty() && !previousNode.equals(node))
                     || (previousNode.isEmpty() && !previousId.isEmpty())) {
                 return false;
             }
@@ -296,6 +303,157 @@ public class GStore {
         }
     }
 
+    public boolean hasDeckBattle() {
+        return sp.getInt(K_DECK_SCHEMA,0)!=0 || !deckBattleRaw().isEmpty();
+    }
+    public String deckRunRaw() { return sp.getString(K_DECK_RUN,""); }
+    public String deckBattleRaw() { return sp.getString(K_DECK_BATTLE,""); }
+    public String deckRewardRaw() { return sp.getString(K_DECK_REWARD,""); }
+
+    /** New combat identity + shuffled starting state and migrated finite deck are one transaction.
+     * A legacy active marker is never converted to a new encounter or silently restarted.
+     */
+    boolean beginDeckBattle(int row,int col,String enemyId,int chestGold,String expectedDeck,
+                            String deckRaw,String state) {
+        if(row<0||col<0||enemyId==null||enemyId.isEmpty()||deckRaw==null||deckRaw.isEmpty()
+                ||state==null||state.isEmpty()||("mimic".equals(enemyId)!=(chestGold>=0)))return false;
+        synchronized(BATTLE_LOCK) {
+            if(hasBattleResult()||hasDeckBattle()||!battleNode().isEmpty()||!battleId().isEmpty()
+                    ||!deckRunRaw().equals(expectedDeck))return false;
+            String node=row+","+col;
+            String visited=visitedRaw();
+            if(!isVisited(row,col))visited=visited.isEmpty()?node:visited+";"+node;
+            SharedPreferences.Editor edit=sp.edit().putString("battleNode",node)
+                    .putString(K_BATTLE_ID,java.util.UUID.randomUUID().toString())
+                    .putString(K_BATTLE_ENEMY,enemyId).putString("visited",visited)
+                    .putInt("curRow",row).putInt("curCol",col)
+                    .putString(K_DECK_RUN,deckRaw).putInt(K_DECK_SCHEMA,1)
+                    .putString(K_DECK_BATTLE,state).putString(K_DECK_REWARD,"pending")
+                    .putInt("campHeal",0);
+            if(chestGold>=0)edit.putInt("pendingChestGold",chestGold);
+            else edit.remove("pendingChestGold");
+            return edit.commit();
+        }
+    }
+    /** Explicit upgrade of one unfinished old quiz encounter. The old game did
+     * not persist exact hands/turns, so archive marker metadata, preserve the
+     * encounter identity/resources, and begin this same enemy in the new mode.
+     */
+    boolean migrateLegacyDeckBattle(int row,int col,String enemyId,int chestGold,String expectedDeck,
+                                    String deckRaw,String state) {
+        if(row<0||col<0||enemyId==null||enemyId.isEmpty()||deckRaw==null||deckRaw.isEmpty()
+                ||state==null||state.isEmpty()||("mimic".equals(enemyId)!=(chestGold>=0)))return false;
+        synchronized(BATTLE_LOCK) {
+            String node=row+","+col,previousNode=battleNode(),previousId=battleId(),previousEnemy=battleEnemyId();
+            if(hasBattleResult()||hasDeckBattle()||!deckRunRaw().equals(expectedDeck))return false;
+            boolean chestMarker=previousNode.isEmpty()&&previousId.isEmpty()&&chestGold>=0
+                    &&pendingChestGold()==chestGold&&curRow()==row&&curCol()==col;
+            if(!node.equals(previousNode)&&!chestMarker)return false;
+            if(!previousEnemy.isEmpty()&&!previousEnemy.equals(enemyId))return false;
+            if(chestGold>=0&&pendingChestGold()!=chestGold
+                    &&!(pendingChestGold()<0&&chestGold==0&&node.equals(previousNode)))return false;
+            try {
+                JSONObject marker=new JSONObject().put("v",1).put("node",previousNode)
+                        .put("id",previousId).put("enemy",previousEnemy).put("row",row).put("col",col)
+                        .put("hp",curHp()).put("maxHp",curMaxHp()).put("pendingChestGold",pendingChestGold())
+                        .put("selectedEnemy",enemyId).put("at",Long.toString(System.currentTimeMillis()))
+                        .put("gold",gold());
+                JSONArray archive;
+                try{archive=new JSONArray(sp.getString(K_DECK_LEGACY_ARCHIVE,"[]"));}
+                catch(Exception bad){return false;}
+                // Keep only metadata for previously migrated markers, never raw personal records.
+                JSONArray retained=new JSONArray();
+                for(int i=Math.max(0,archive.length()-7);i<archive.length();i++)retained.put(archive.get(i));
+                retained.put(marker);
+                String visited=visitedRaw();
+                if(!isVisited(row,col))visited=visited.isEmpty()?node:visited+";"+node;
+                SharedPreferences.Editor edit=sp.edit().putString("battleNode",node)
+                        .putString(K_BATTLE_ID,previousId.isEmpty()?java.util.UUID.randomUUID().toString():previousId)
+                        .putString(K_BATTLE_ENEMY,enemyId).putString("visited",visited)
+                        .putInt("curRow",row).putInt("curCol",col)
+                        .putString(K_DECK_RUN,deckRaw).putInt(K_DECK_SCHEMA,1)
+                        .putString(K_DECK_BATTLE,state).putString(K_DECK_REWARD,"pending")
+                        .putString(K_DECK_LEGACY_ARCHIVE,retained.toString()).putInt("campHeal",0);
+                if(chestGold>=0)edit.putInt("pendingChestGold",chestGold);
+                else edit.remove("pendingChestGold");
+                return edit.commit();
+            }catch(Exception e){return false;}
+        }
+    }
+    public boolean hasLegacyDeckArchive(){return !sp.getString(K_DECK_LEGACY_ARCHIVE,"[]").equals("[]");}
+
+    /** Compare-and-set prevents detached/duplicate views from overwriting a newer battle state. */
+    boolean saveDeckBattle(String id,String expected,String next) {
+        synchronized(BATTLE_LOCK) {
+            if(!hasDeckBattle()||id==null||id.isEmpty()||!id.equals(battleId())
+                    ||hasBattleResult()||!deckBattleRaw().equals(expected)||next==null||next.isEmpty())return false;
+            return sp.edit().putString(K_DECK_BATTLE,next).commit();
+        }
+    }
+    /** Optional review is a real learning event, never a card action; persist count with its answer. */
+    boolean saveDeckStudy(String id,String expected,String next,boolean correct) {
+        synchronized(BATTLE_LOCK) {
+            if(!hasDeckBattle()||id==null||id.isEmpty()||!id.equals(battleId())
+                    ||!deckBattleRaw().equals(expected)||next==null||next.isEmpty())return false;
+            String counter=correct?"right":"wrong";
+            int value=correct?right():wrong();
+            return sp.edit().putString(K_DECK_BATTLE,next)
+                    .putInt(counter,value==Integer.MAX_VALUE?value:value+1).commit();
+        }
+    }
+    /** Choose one actual card (or skip) only for the durable victorious encounter. */
+    boolean saveDeckReward(String id,String expectedDeck,String nextDeck,long choice) {
+        synchronized(BATTLE_LOCK) {
+            BattleResult result=currentBattleResult();
+            if(!hasDeckBattle()||result==null||!result.win||!result.id.equals(id)
+                    ||choice<0||nextDeck==null||nextDeck.isEmpty())return false;
+            String raw=deckRewardRaw(),answer=Long.toString(choice);
+            if(answer.equals(raw))return sp.edit().putString(K_DECK_REWARD,answer).commit();
+            if(!"pending".equals(raw)||!deckRunRaw().equals(expectedDeck))return false;
+            return sp.edit().putString(K_DECK_RUN,nextDeck).putString(K_DECK_REWARD,answer).commit();
+        }
+    }
+    /** Market changes never mutate the live combat deck or spend without delivering a card. */
+    boolean changeRunDeck(String expected,String next,int price) {
+        synchronized(BATTLE_LOCK) {
+            if(price<0||gold()<price||hasBattleResult()||hasDeckBattle()||!battleNode().isEmpty()
+                    ||!deckRunRaw().equals(expected)||next==null||next.isEmpty())return false;
+            return sp.edit().putString(K_DECK_RUN,next).putInt("gold",gold()-price).commit();
+        }
+    }
+    /** One actual route event: pay capped health and receive one physical
+     * card (or disclosed full-deck compensation) in a single disk transaction.
+     */
+    boolean applyDeckCardEvent(String expected,String next,int expectedHp,int expectedMaxHp,
+                               int newHp,int newMaxHp,int goldBonus) {
+        synchronized(BATTLE_LOCK) {
+            if(goldBonus<0||newMaxHp<1||newHp<1||newHp>newMaxHp||hasBattleResult()||hasDeckBattle()
+                    ||!battleNode().isEmpty()||expected==null||next==null||next.isEmpty()
+                    ||!deckRunRaw().equals(expected)||curHp()!=expectedHp||curMaxHp()!=expectedMaxHp)return false;
+            String key=layer()+":"+curRow()+":"+curCol();
+            if(curCol()<0||key.equals(sp.getString(K_DECK_EVENT,"")))return false;
+            return sp.edit().putString(K_DECK_RUN,next).putInt("curHp",newHp).putInt("curMaxHp",newMaxHp)
+                    .putInt("gold",(int)Math.min(Integer.MAX_VALUE,(long)gold()+goldBonus))
+                    .putString(K_DECK_EVENT,key).commit();
+        }
+    }
+    /** Retained old quiz supplies can be converted to gold, without inventing a new combat effect. */
+    boolean salvageDeckSupply(String id,int value) {
+        synchronized(BATTLE_LOCK) {
+            if(value<0||id==null||id.isEmpty()||hasBattleResult()||hasDeckBattle()
+                    ||!battleNode().isEmpty()||!hasItem(id))return false;
+            JSONArray current=items(),out=new JSONArray();
+            boolean removed=false;
+            for(int i=0;i<current.length();i++) {
+                String item=current.optString(i);
+                if(!removed&&id.equals(item)){removed=true;continue;}
+                out.put(item);
+            }
+            return removed&&sp.edit().putString("items",out.toString())
+                    .putInt("gold",(int)Math.min(Integer.MAX_VALUE,(long)gold()+value)).commit();
+        }
+    }
+
     /** Compatibility with older callers/tests. The actual view uses beginBattle with enemy id. */
     public void setBattleNode(int row, int col) {
         synchronized (BATTLE_LOCK) {
@@ -308,7 +466,8 @@ public class GStore {
 
     private SharedPreferences.Editor clearActiveBattle(SharedPreferences.Editor edit) {
         return edit.putString("battleNode", "").remove(K_BATTLE_ID).remove(K_BATTLE_ENEMY)
-                .remove(K_BATTLE_RESULT).remove("pendingChestGold");
+                .remove(K_BATTLE_RESULT).remove("pendingChestGold")
+                .remove(K_DECK_SCHEMA).remove(K_DECK_BATTLE).remove(K_DECK_REWARD);
     }
 
     public void clearBattleNode() {
@@ -426,6 +585,12 @@ public class GStore {
                         && sp.edit().putString(K_BATTLE_COMPLETED, id).commit();
             }
             if (!id.equals(result.id)) return false;
+            // A new victorious combat must resolve its persistent deck reward first.
+            if (hasDeckBattle() && result.win) {
+                String reward=deckRewardRaw();
+                try { if(Long.parseLong(reward)<0)return false; }
+                catch(NumberFormatException missing){return false;}
+            }
             if (!result.win && !result.mimic) {
                 return resetRunEditor(sp.edit()).putString(K_BATTLE_COMPLETED, id).commit();
             }
@@ -639,7 +804,7 @@ public class GStore {
                 .putString("visited", "")
                 .putString("map", "")
                 .remove("curRow").remove("curCol").remove("curMaxHp").remove("curHp")
-                .remove("campHeal").remove(K_BATTLE_COMPLETED);
+                .remove("campHeal").remove(K_BATTLE_COMPLETED).remove(K_DECK_RUN).remove(K_DECK_EVENT);
     }
 
     public void resetRun() {
