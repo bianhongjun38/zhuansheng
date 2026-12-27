@@ -42,7 +42,7 @@ public class LoginView {
     private final Activity act;
     private Dialog dlg;
     private EditText etName, etPwd;
-    private TextView tvStatus, btnMain, btnSwitch;
+    private TextView tvStatus, btnMain, btnSwitch, modeTitle;
     private boolean registering;
     private boolean busy;
 
@@ -75,6 +75,8 @@ public class LoginView {
 
     public void show() {
         if (dlg != null && dlg.isShowing()) { dlg.show(); return; }
+        registering = false;
+        busy = false;
         build();
         dlg.show();
     }
@@ -93,37 +95,49 @@ public class LoginView {
         root.setBackgroundColor(C_BG);
 
         root.addView(StudyUI.header(act, "账号", () -> dlg.dismiss()));
+        final Dialog panel = dlg;
+        panel.setOnDismissListener(d -> {
+            if (dlg == panel) busy = false;
+        });
 
         ScrollView sc = new ScrollView(act);
         LinearLayout body = new LinearLayout(act);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18), dp(6), dp(18), dp(24));
+        sc.setFillViewport(true);
         sc.addView(body);
         root.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 说明
-        TextView hint = new TextView(act);
-        hint.setText("登录后，学习进度可在换手机时恢复。");
-        hint.setTextSize(13);
-        hint.setTextColor(C_FG3);
-        hint.setLineSpacing(dp(3), 1f);
-        body.addView(hint, lp(0));
+        // Account identity is separate from local study; no network work before submit.
+        LinearLayout intro = StudyUI.hero(act, StudyUI.TEAL);
+        intro.addView(StudyUI.eyebrow(act, "你的学习空间", StudyUI.TEAL));
+        modeTitle = StudyUI.text(act, "欢迎回来", 28, C_FG, true);
+        intro.addView(modeTitle);
+        TextView hint = StudyUI.text(act,
+                "登录后，学习进度可在换手机时恢复。只在你提交时连接账号服务。",
+                14, C_FG2, false);
+        hint.setLineSpacing(dp(4), 1f);
+        hint.setPadding(0, dp(7), 0, 0);
+        intro.addView(hint);
+        body.addView(intro, lp(2));
+        LinearLayout form = StudyUI.panel(act);
+        body.addView(form, lp(12));
 
         // 用户名
         TextView nameLabel = label("用户名");
-        body.addView(nameLabel, lp(18));
+        form.addView(nameLabel, lp(2));
         etName = field("例如：小明", false);
         etName.setSingleLine(true);
         etName.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         etName.setId(View.generateViewId());
         nameLabel.setLabelFor(etName.getId());
-        body.addView(etName, lp(8));
+        form.addView(etName, lp(8));
 
         // 密码
         TextView passwordLabel = label("密码（至少 4 位）");
-        body.addView(passwordLabel, lp(14));
+        form.addView(passwordLabel, lp(14));
         etPwd = field("密码", true);
         etPwd.setSingleLine(true);
         etPwd.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -134,7 +148,7 @@ public class LoginView {
         });
         etPwd.setId(View.generateViewId());
         passwordLabel.setLabelFor(etPwd.getId());
-        body.addView(etPwd, lp(8));
+        form.addView(etPwd, lp(8));
 
         // 状态行
         tvStatus = new TextView(act);
@@ -142,12 +156,13 @@ public class LoginView {
         tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_RED);
         tvStatus.setLineSpacing(dp(2), 1f);
-        body.addView(tvStatus, lp(12));
+        tvStatus.setPadding(dp(8), dp(5), dp(8), dp(5));
+        form.addView(tvStatus, lp(10));
 
         // 主按钮
         btnMain = primary("登录");
         btnMain.setOnClickListener(v -> submit());
-        body.addView(btnMain, lp(10));
+        form.addView(btnMain, lp(10));
 
         // 切换登录/注册
         btnSwitch = StudyUI.button(act, "", C_BG2, StudyUI.MINT);
@@ -157,16 +172,18 @@ public class LoginView {
         btnSwitch.setGravity(Gravity.CENTER);
         btnSwitch.setPadding(dp(8), dp(14), dp(8), dp(14));
         btnSwitch.setOnClickListener(v -> {
+            if (busy) return;
             registering = !registering;
+            modeTitle.setText(registering ? "建立你的账号" : "欢迎回来");
             tvStatus.setText("");
             btnMain.setText(registering ? "注册并登录" : "登录");
             btnSwitch.setText(registering ? "已有账号？点这里登录" : "没有账号？点这里注册");
         });
-        body.addView(btnSwitch, lp(4));
+        form.addView(btnSwitch, lp(8));
 
         // 忘记密码说明
         TextView foot = new TextView(act);
-        foot.setText("忘记密码时，请联系管理员重置。");
+        foot.setText("密码不会保存在本机。忘记密码时，请联系管理员重置。");
         foot.setTextSize(12);
         foot.setTextColor(C_FG3);
         foot.setLineSpacing(dp(3), 1f);
@@ -186,8 +203,9 @@ public class LoginView {
     private TextView label(String s) {
         TextView t = new TextView(act);
         t.setText(s);
-        t.setTextSize(12);
-        t.setTextColor(C_FG3);
+        t.setTextSize(13);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(C_FG2);
         return t;
     }
 
@@ -222,19 +240,33 @@ public class LoginView {
         tvStatus.setTextColor(C_FG3);
         tvStatus.setText(registering ? "正在注册…" : "正在登录…");
         btnMain.setAlpha(0.5f);
-
+        btnMain.setEnabled(false);
+        btnSwitch.setEnabled(false);
+        etName.setEnabled(false);
+        etPwd.setEnabled(false);
+        final Dialog requestDialog = dlg;
         final boolean asRegister = registering;
         new Thread(() -> {
             Api.R r = asRegister ? Api.register(name, pwd) : Api.login(name, pwd);
             act.runOnUiThread(() -> {
+                if (dlg != requestDialog || !requestDialog.isShowing()) return;
                 busy = false;
                 btnMain.setAlpha(1f);
+                btnMain.setEnabled(true);
+                btnSwitch.setEnabled(true);
+                etName.setEnabled(true);
+                etPwd.setEnabled(true);
                 if (!r.ok) {
                     tvStatus.setTextColor(C_RED);
                     tvStatus.setText(r.msg.isEmpty() ? "失败了，再试一次" : r.msg);
                     return;
                 }
                 JSONObject b = r.body;
+                if (b == null) {
+                    tvStatus.setTextColor(C_RED);
+                    tvStatus.setText("服务未返回有效凭证，稍后再试");
+                    return;
+                }
                 Account acc = new Account();
                 acc.uid = b.optString("uid", "");
                 acc.username = b.optString("username", name);
@@ -246,7 +278,8 @@ public class LoginView {
                 }
                 acc.save(act);
                 Account.setLastSyncedAt(act, 0);
-                dlg.dismiss();
+                etPwd.setText("");
+                requestDialog.dismiss();
                 if (onLoggedIn != null) onLoggedIn.onLoggedIn(acc);
             });
         }).start();

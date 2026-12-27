@@ -63,7 +63,7 @@ public class FormulaView extends View {
      */
     private Paint paintFor(float scale) {
         if (Math.abs(scale - 1f) < 0.001f) return paint;
-        scaled.setTextSize(px() * scale);
+        scaled.setTextSize(px()*fitFactor*scale);
         scaled.setTypeface(paint.getTypeface());
         // 颜色必须跟着走。
         // 只设字号和字体时，Paint 的默认颜色是黑的 —— 黑底上指数、
@@ -101,7 +101,8 @@ public class FormulaView extends View {
     public void setTextColor(int c) { color = c; invalidate(); }
 
     public void setExpr(Expr.Node n) {
-        root = n;
+        root=n;
+        setContentDescription(n==null?null:Expr.mathText(n));
         relayout();
         requestLayout();
         invalidate();
@@ -109,7 +110,7 @@ public class FormulaView extends View {
 
     public void setExpr(String text) {
         try { setExpr(Expr.parse(text)); }
-        catch (Exception e) { root = null; relayout(); requestLayout(); invalidate(); }
+        catch (Exception e) { root=null;setContentDescription(null);relayout();requestLayout();invalidate(); }
     }
 
     /** 不缩字号时的自然宽度。onMeasure 拿它和可用宽度比，决定要不要缩。 */
@@ -118,6 +119,8 @@ public class FormulaView extends View {
     private float fitFactor = 1f;
 
     private void relayout() {
+        // Measurements always use full-size metrics, even after a narrow screen drew a fitted formula.
+        fitFactor=1f;applySize();
         if (root == null) { laid = null; plainW = Float.MAX_VALUE; return; }
         laid = FormulaLayout.layout(root, metrics);
         FormulaLayout.place(laid, 0, 0, metrics);
@@ -135,8 +138,9 @@ public class FormulaView extends View {
      */
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
-        int avail = MeasureSpec.getSize(wSpec);
-        int mode = MeasureSpec.getMode(wSpec);
+        int avail=MeasureSpec.getSize(wSpec);
+        int mode=MeasureSpec.getMode(wSpec);
+        applySize();
 
         // 只按宽度缩即可 —— 这是 FitAudit 实测得出的，不是想当然。
         //
@@ -150,17 +154,16 @@ public class FormulaView extends View {
                 float plain = laid == null ? Float.MAX_VALUE : plainW;
                 if (plain > limit) {
                     FormulaLayout.Fit fit = FormulaLayout.fit(root, metrics, limit);
-                    laid = fit.box;
-                    fitFactor = fit.factor;
+                    laid=fit.box;
+                    fitFactor=fit.factor;
+                    FormulaLayout.place(laid,0,0,new FormulaLayout.Scaled(metrics,fitFactor));
                 } else {
-                    if (laid == null) relayout();
-                    fitFactor = 1f;
+                    if(laid==null||fitFactor!=1f)relayout();
                 }
             } else {
-                if (laid == null) relayout();
-                fitFactor = 1f;
+                if(laid==null||fitFactor!=1f)relayout();
             }
-        } else if (laid == null && root != null) {
+        } else if(root!=null&&(laid==null||fitFactor!=1f)) {
             relayout();
         }
 
@@ -178,7 +181,7 @@ public class FormulaView extends View {
     protected void onDraw(Canvas c) {
         super.onDraw(c);
         if (laid == null) return;
-        paint.setColor(color);
+        applySize();paint.setColor(color);
         bar.setColor(color);
         // 缩过字号就整体缩小画笔；FormulaLayout 已经按这个比例算好了盒子
         if (Math.abs(fitFactor - 1f) > 0.001f) {
@@ -191,7 +194,8 @@ public class FormulaView extends View {
         // place() 把根放在 (0,0) 基线；这里整体平移到控件里
         float dx = getPaddingLeft() - laid.x + 0;
         float dy = topY + laid.asc - laid.y;
-        drawTree(c, laid, dx, dy);
+        drawTree(c,laid,dx,dy);
+        applySize(); // Never leave measurements using a previous draw's reduced font.
     }
 
     private void drawTree(Canvas c, FormulaLayout.Box b, float dx, float dy) {
@@ -246,7 +250,7 @@ public class FormulaView extends View {
                 Paint p = paintFor(b.s * b.parScale);
                 c.drawText("(", x, y, p);
                 drawTree(c, b.a, dx, dy);
-                c.drawText(")", b.a.x + dx + b.a.w + dp(1.5f) * b.s, y, p);
+                c.drawText(")",b.a.x+dx+b.a.w+dp(1.5f)*b.s,y,paintFor(b.s*b.parScale));
                 break;
             }
             case FormulaLayout.K_FUNC: {

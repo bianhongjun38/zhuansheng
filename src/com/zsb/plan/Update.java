@@ -939,19 +939,29 @@ public class Update {
         // 这期间用户很可能已经返回、甚至把 Activity 关了。
         // 不拦一下就会 BadTokenException / "View not attached to window manager"。
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
-        LinearLayout card = StudyUI.panel(act);
-        card.addView(StudyUI.text(act, "发现新版本", 24, StudyUI.TEXT, true));
-        TextView version = StudyUI.text(act, "v" + localVersionName() + "  →  v" + ver,
-                15, StudyUI.MINT, true);
-        addUpdateRow(card, version, 6);
+        LinearLayout card = StudyUI.hero(act, StudyUI.TEAL);
+        card.addView(StudyUI.eyebrow(act, "应用更新 · 正式安装包", StudyUI.TEAL));
+        card.addView(StudyUI.text(act, "发现新版本", 27, StudyUI.TEXT, true));
+        LinearLayout versions = new LinearLayout(act);
+        versions.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        versions.addView(versionBadge("当前", "v" + localVersionName(), StudyUI.SECONDARY),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        versions.addView(StudyUI.text(act, " → ", 18, StudyUI.MINT, true));
+        versions.addView(versionBadge("可更新", "v" + ver, StudyUI.MINT),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        addUpdateRow(card, versions, 12);
+        if (expectSize > 0) addUpdateRow(card, StudyUI.text(act,
+                String.format(java.util.Locale.ROOT, "安装包 %.1f MiB", expectSize / 1048576.0),
+                13, StudyUI.SECONDARY, false), 7);
         if (notes != null && !notes.trim().isEmpty()) {
             String changes = notes.trim();
-            TextView details = StudyUI.text(act, changes.length() > 500
-                    ? changes.substring(0, 500) + "…" : changes, 14, StudyUI.SECONDARY, false);
+            addUpdateRow(card, StudyUI.eyebrow(act, "本次更新内容", StudyUI.AMBER), 12);
+            TextView details = StudyUI.text(act, changes.length() > 4000
+                    ? changes.substring(0, 4000) + "…" : changes, 14, StudyUI.SECONDARY, false);
             details.setLineSpacing(StudyUI.dp(act, 3), 1f);
             addUpdateRow(card, details, 8);
         }
-        TextView reminder = StudyUI.text(act, "覆盖安装会保留学习进度。"
+        TextView reminder = StudyUI.text(act, "请直接覆盖原应用，不要先卸载，以保留学习进度。"
                 + "\n如果系统阻止安装，请在设置中允许本应用安装更新。",
                 13, StudyUI.MUTED, false);
         addUpdateRow(card, reminder, 10);
@@ -976,6 +986,17 @@ public class Update {
         showUpdateDialog(update);
     }
 
+    private LinearLayout versionBadge(String label, String version, int tint) {
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(StudyUI.dp(act, 10), StudyUI.dp(act, 9),
+                StudyUI.dp(act, 10), StudyUI.dp(act, 9));
+        box.setBackground(StudyUI.round(act, StudyUI.RAISED, 13, StudyUI.LINE));
+        box.addView(StudyUI.text(act, label, 11, StudyUI.SECONDARY, false));
+        box.addView(StudyUI.text(act, version, 18, tint, true));
+        return box;
+    }
+
     private void addUpdateRow(LinearLayout card, View view, int margin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -986,6 +1007,8 @@ public class Update {
     private Dialog updateDialog(LinearLayout card) {
         Dialog dialog = new Dialog(act, android.R.style.Theme_Material_Dialog_NoActionBar);
         ScrollView scroll = new ScrollView(act);
+        scroll.setClipToPadding(false);
+        scroll.setFillViewport(false);
         scroll.addView(card);
         dialog.setContentView(scroll);
         return dialog;
@@ -996,8 +1019,9 @@ public class Update {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawableResource(android.R.color.transparent);
-            int width = act.getResources().getDisplayMetrics().widthPixels - StudyUI.dp(act, 40);
-            window.setLayout(Math.min(width, StudyUI.dp(act, 440)), ViewGroup.LayoutParams.WRAP_CONTENT);
+            int width = act.getResources().getDisplayMetrics().widthPixels - StudyUI.dp(act, 28);
+            window.setLayout(Math.max(1, Math.min(width, StudyUI.dp(act, 440))),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -1007,9 +1031,14 @@ public class Update {
         private final TextView status;
 
         DownloadProgress() {
-            LinearLayout card = StudyUI.panel(act);
-            card.addView(StudyUI.text(act, "正在下载更新", 21, StudyUI.TEXT, true));
-            status = StudyUI.text(act, "正在连接…", 14, StudyUI.SECONDARY, false);
+            LinearLayout card = StudyUI.hero(act, StudyUI.TEAL);
+            card.addView(StudyUI.eyebrow(act, "下载 · 安装前检查", StudyUI.TEAL));
+            card.addView(StudyUI.text(act, "正在下载更新", 24, StudyUI.TEXT, true));
+            status = StudyUI.text(act, "正在连接…", 20, StudyUI.MINT, true);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            card.addView(StudyUI.text(act,
+                    "下载完成后会检查安装包，再交给 Android 系统安装。",
+                    13, StudyUI.SECONDARY, false));
             addUpdateRow(card, status, 8);
             progress = StudyUI.progress(act);
             progress.setMax(100);

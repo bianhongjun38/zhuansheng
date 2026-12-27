@@ -3,6 +3,11 @@ package com.zsb.plan;
 import android.app.Activity;
 import android.app.Dialog;
 import android.util.TypedValue;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -67,7 +72,7 @@ public class QuizView {
 
     private TextView tvProgress;
     private ProgressBar progress;
-    private TextView tvStem;
+    private TextView tvStem, tvQuestionKind, optionsHeading;
     private LinearLayout optBox;
     private TextView tvSol;
     private LinearLayout navBar;
@@ -198,15 +203,21 @@ public class QuizView {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), dp(2), dp(16), dp(16));
 
-        LinearLayout question = StudyUI.panel(act);
+        LinearLayout question = StudyUI.hero(act, C_AMBER);
+        tvQuestionKind = StudyUI.eyebrow(act, "题目", C_AMBER);
+        question.addView(tvQuestionKind);
         tvStem = StudyUI.text(act, "", 19, C_FG, true);
-        tvStem.setLineSpacing(dp(5), 1f);
+        tvStem.setLineSpacing(dp(6), 1f);
+        tvStem.setTextIsSelectable(true);
         question.addView(tvStem);
         body.addView(question);
+        optionsHeading = StudyUI.eyebrow(act, "选择答案 · 单选", C_TEAL);
+        optionsHeading.setPadding(dp(2), dp(14), 0, 0);
+        body.addView(optionsHeading);
 
         optBox = new LinearLayout(act);
         optBox.setOrientation(LinearLayout.VERTICAL);
-        optBox.setPadding(0, dp(12), 0, 0);
+        optBox.setPadding(0, dp(5), 0, 0);
         body.addView(optBox);
 
         tvSol = StudyUI.text(act, "", 15, C_FG2, false);
@@ -226,6 +237,7 @@ public class QuizView {
         navBar = new LinearLayout(act);
         navBar.setGravity(Gravity.CENTER);
         navBar.setPadding(dp(16), dp(6), dp(16), dp(12));
+        navBar.setBackgroundColor(C_BG2);
         root.addView(navBar);
 
         dlg.setContentView(root);
@@ -238,6 +250,8 @@ public class QuizView {
 
         updateProgress();
         tvStem.setText(q.optString("q", ""));
+        tvQuestionKind.setText((wrongReview ? "错题复盘" : "练习") + " · "
+                + ("eng".equals(activeSubject) ? "英语" : "计算机") + " · " + (idx + 1));
         tvSol.setVisibility(View.GONE);
         tvSol.setText("");
 
@@ -247,6 +261,7 @@ public class QuizView {
 
         JSONArray opts = q.optJSONArray("o");
         int n = opts == null ? 0 : opts.length();
+        optionsHeading.setText(n == 0 ? "先独立思考 · 查看解析" : "选择答案 · 单选");
         if (n == 0) {
             TextView reveal = StudyUI.button(act, "查看解析", C_BG3, C_FG);
             reveal.setOnClickListener(v -> choose(-1, null));
@@ -256,6 +271,11 @@ public class QuizView {
             final int fi = i;
             final String text = opts.optString(i, "");
             final TextView row = StudyUI.button(act, optionLetter(i) + "   " + text, C_BG2, C_FG);
+            SpannableString label = new SpannableString(optionLetter(i) + "   " + text);
+            label.setSpan(new ForegroundColorSpan(C_TEAL), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            label.setSpan(new StyleSpan(Typeface.BOLD), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            row.setText(label);
+            row.setMinHeight(dp(58));
             row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             row.setTextSize(16);
             row.setTextColor(C_FG);
@@ -267,7 +287,7 @@ public class QuizView {
             lp.setMargins(0, dp(5), 0, dp(5));
             row.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    if (answered) return;
+                    if (answered || !v.isAttachedToWindow()) return;
                     choose(fi, row);
                 }
             });
@@ -326,13 +346,17 @@ public class QuizView {
             tvSol.setText(result
                     + (sol.isEmpty() ? "" : "\n\n" + sol));
         }
-        tvSol.setBackground(StudyUI.round(act, C_BG2, 14, feedbackColor));
+        tvSol.setBackground(StudyUI.round(act, feedbackColor == C_RED ? StudyUI.PINK_SURFACE
+                : feedbackColor == C_TEAL ? StudyUI.GREEN_SURFACE : C_BG2, 16, feedbackColor));
         tvSol.setVisibility(View.VISIBLE);
         updateProgress();
 
         boolean last = idx + 1 >= queue.size();
         TextView next = StudyUI.primary(act, last ? "查看结果" : "下一题");
+        final int answeredIndex = idx;
         next.setOnClickListener(v -> {
+            if (!v.isAttachedToWindow() || !answered || idx != answeredIndex) return;
+            v.setEnabled(false);
             idx++;
             if (idx >= queue.size()) finish(); else render();
         });
@@ -349,9 +373,34 @@ public class QuizView {
     private void finish() {
         int total = queue.size();
         int pct = total == 0 ? 0 : (right * 100 / total);
-        String message = "答对 " + right + " 题 · 正确率 " + pct + "%"
-                + (wrong.isEmpty() ? "" : "\n" + wrong.size() + " 道错题已加入错题本");
-        dlg.setContentView(StudyUI.summary(act, "已完成 " + total + " 题", message, this::dismiss));
+        ScrollView result = new ScrollView(act);
+        result.setFillViewport(true);
+        LinearLayout wrap = new LinearLayout(act);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setGravity(Gravity.CENTER);
+        wrap.setPadding(dp(20), dp(24), dp(20), dp(24));
+        wrap.setBackgroundColor(C_BG);
+        LinearLayout card = StudyUI.hero(act, C_TEAL);
+        card.addView(StudyUI.eyebrow(act, "学习记录 · 已保存", C_TEAL));
+        card.addView(StudyUI.text(act, "已完成 " + total + " 题", 26, C_FG, true));
+        card.addView(StudyUI.text(act, pct + "%", 48, C_TEAL, true));
+        card.addView(StudyUI.text(act, "正确率 · 答对 " + right + " 题",
+                14, C_FG2, false));
+        ProgressBar completed = StudyUI.progress(act);
+        completed.setMax(100);
+        completed.setProgress(pct);
+        StudyUI.addProgress(card, completed);
+        card.addView(StudyUI.text(act, wrong.isEmpty() ? "本轮没有新增错题。"
+                : wrong.size() + " 道错题已加入错题本，可随时继续复盘。", 14, C_FG2, false));
+        TextView done = StudyUI.primary(act, "完成");
+        done.setOnClickListener(v -> dismiss());
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        action.topMargin = dp(18);
+        card.addView(done, action);
+        wrap.addView(card);
+        result.addView(wrap);
+        dlg.setContentView(result);
     }
 
     private void Toast(String s) {

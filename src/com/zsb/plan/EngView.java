@@ -318,17 +318,19 @@ public class EngView {
         root.setBackgroundColor(C_BG);
 
         root.addView(StudyUI.header(act, title, () -> dlg.dismiss()));
-        tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
-        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
+        tvProgress = StudyUI.text(act, "", 13.5f, C_FG2, true);
+        tvProgress.setPadding(dp(16),dp(8),dp(16),dp(6));
         root.addView(tvProgress);
         progress = StudyUI.progress(act);
         StudyUI.addProgress(root, progress);
 
+        TextView focus=StudyUI.eyebrow(act,"训练工作台  /  自选题型",StudyUI.LAVENDER);
+        focus.setPadding(dp(16),dp(3),dp(16),dp(5));root.addView(focus);
         HorizontalScrollView modeScroll = new HorizontalScrollView(act);
         modeScroll.setHorizontalScrollBarEnabled(false);
         modeScroll.setFillViewport(true);
         LinearLayout chips = new LinearLayout(act);
-        chips.setPadding(dp(14), 0, dp(14), dp(8));
+        chips.setPadding(dp(14),dp(2),dp(14),dp(10));
         String[] names = {"混合", "英译中", "中译英", "拼写", "填空", "词性"};
         for (int i = 0; i < names.length; i++) {
             final int mode = i;
@@ -359,7 +361,8 @@ public class EngView {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         footer = new LinearLayout(act);
-        footer.setPadding(dp(16), dp(6), dp(16), dp(12));
+        footer.setPadding(dp(16),dp(8),dp(16),dp(12));
+        footer.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
         footer.setVisibility(View.GONE);
         root.addView(footer);
 
@@ -372,8 +375,20 @@ public class EngView {
             TextView view = (TextView) chips.getChildAt(i);
             boolean selected = i == active;
             view.setSelected(selected);
-            view.setTextColor(selected ? C_BG : C_FG2);
-            view.setBackground(StudyUI.touch(act, selected ? StudyUI.MINT : C_BG2, 12, StudyUI.LINE));
+            int accent=modeAccent(i);
+            view.setTextColor(selected?C_BG:C_FG2);
+            view.setBackground(StudyUI.touch(act,selected?accent:C_BG2,14,selected?0:StudyUI.LINE));
+        }
+    }
+
+    private int modeAccent(int mode) {
+        switch(mode) {
+            case EngTrain.M_EC:return StudyUI.TEAL;
+            case EngTrain.M_CE:return StudyUI.BLUE;
+            case EngTrain.M_SPELL:return StudyUI.LAVENDER;
+            case EngTrain.M_CLOZE:return StudyUI.AMBER;
+            case EngTrain.M_POS:return StudyUI.PEACH;
+            default:return StudyUI.MINT;
         }
     }
 
@@ -416,29 +431,29 @@ public class EngView {
         progress.setProgress(idx + (answered == null ? 0 : 1));
 
         // 题干卡
-        LinearLayout card = StudyUI.panel(act);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        int accent=modeAccent(cur.mode);
+        LinearLayout card=StudyUI.hero(act,accent);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
         card.setLayoutParams(lp);
 
-        TextView modeTag = new TextView(act);
-        modeTag.setText(EngTrain.modeName(cur.mode));
-        modeTag.setTextSize(12);
-        modeTag.setTextColor(C_TEAL);
-        modeTag.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(modeTag);
+        LinearLayout top=new LinearLayout(act);top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView modeTag=StudyUI.eyebrow(act,EngTrain.modeName(cur.mode),accent);
+        top.addView(modeTag,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        top.addView(StudyUI.pill(act,String.format(java.util.Locale.US,"%02d",idx+1),accent));
+        card.addView(top);
 
         TextView sub2 = new TextView(act);
         sub2.setText(EngTrain.modeHint(cur.mode));
         sub2.setTextSize(13);
         sub2.setTextColor(C_FG3);
-        sub2.setPadding(0, dp(2), 0, dp(10));
+        sub2.setPadding(0,dp(6),0,dp(15));
         card.addView(sub2);
 
         TextView prompt = new TextView(act);
         prompt.setText(cur.prompt);
-        prompt.setTextSize(cur.mode == EngTrain.M_CLOZE ? 16f : 22f);
+        prompt.setTextSize(cur.mode==EngTrain.M_CLOZE?18f:27f);
         prompt.setTextColor(C_FG);
         prompt.setTypeface(Typeface.DEFAULT_BOLD);
         prompt.setLineSpacing(dp(5), 1f);
@@ -456,7 +471,8 @@ public class EngView {
             card.addView(s);
         }
         cardBody.addView(card);
-
+        TextView instruction=StudyUI.eyebrow(act,cur.isChoice()?"选择你的答案":"主动回忆 · 手动输入",accent);
+        instruction.setPadding(dp(2),dp(6),0,dp(9));cardBody.addView(instruction);
         if (cur.isChoice()) renderChoices();
         else renderInput();
 
@@ -465,31 +481,35 @@ public class EngView {
 
     // ── 选择题 ────────────────────────────────────────────
     private void renderChoices() {
+        final EngTrain.Item question=cur;
         for (int i = 0; i < cur.options.length; i++) {
             final int k = i;
-            TextView b = new TextView(act);
-            String opt = cur.options[i];
+            TextView b=StudyUI.button(act,"",C_BG2,C_FG);
+            b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            b.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));
+            String opt=cur.options[i];
             // 词性题：光给 "art." 等于在考缩写，补上中文才是在考词性
             if (cur.mode == EngTrain.M_POS) {
                 String nm = EngTrain.posName(opt);
                 if (!nm.isEmpty()) opt = opt + "　" + nm;
             }
             b.setText(((char) ('A' + i)) + "． " + opt);
-            b.setTextSize(15);
+            b.setTextSize(16);
             b.setTextColor(C_FG);
             b.setPadding(dp(14), dp(13), dp(14), dp(13));
             b.setLineSpacing(dp(3), 1f);
 
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
+            bg.setCornerRadius(dp(15));
+            bg.setStroke(dp(1),StudyUI.LINE);
             // 已作答：正确答案标绿，选错的标红
             if (answered != null) {
                 if (i == cur.answer) {
                     bg.setColor(StudyUI.GREEN_SURFACE);
-                    b.setTextColor(C_TEAL);
+                    b.setTextColor(C_TEAL);bg.setStroke(dp(1),C_TEAL);
                 } else if (i == picked) {
                     bg.setColor(StudyUI.PINK_SURFACE);
-                    b.setTextColor(C_RED);
+                    b.setTextColor(C_RED);bg.setStroke(dp(1),C_RED);
                 } else {
                     bg.setColor(C_BG2);
                     b.setTextColor(C_FG3);
@@ -498,7 +518,7 @@ public class EngView {
                 bg.setColor(C_BG2);
             }
             if (answered == null) {
-                b.setBackground(StudyUI.touch(act, C_BG2, 13, StudyUI.LINE));
+                b.setBackground(StudyUI.touch(act,C_BG2,15,StudyUI.LINE));
                 b.setMinHeight(dp(48));
             } else {
                 b.setBackground(bg);
@@ -513,7 +533,8 @@ public class EngView {
 
             if (answered == null) {
                 b.setOnClickListener(v -> {
-                    picked = k;
+                    if(answered!=null||cur!=question)return;
+                    picked=k;
                     verdict = EngTrain.judgeChoice(cur, k);
                     answered = cur;
                     if (verdict == EngTrain.J_RIGHT) right++;
@@ -532,7 +553,8 @@ public class EngView {
 
     // ── 拼写 / 填空 ───────────────────────────────────────
     private void renderInput() {
-        EditText et = new EditText(act);
+        final EngTrain.Item question=cur;
+        EditText et=new EditText(act);
         et.setHint(cur.mode == EngTrain.M_SPELL ? "敲出这个单词" : "填这一空");
         et.setHintTextColor(StudyUI.MUTED);
         et.setTextColor(C_FG);
@@ -540,6 +562,8 @@ public class EngView {
         et.setBackground(StudyUI.field(act));
         et.setPadding(dp(14), dp(12), dp(14), dp(12));
         et.setSingleLine(true);
+        et.setMinHeight(dp(58));
+        et.setTypeface(Typeface.create("monospace",Typeface.NORMAL));
         et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         // ── 关掉输入法的「自作聪明」 ────────────────────────
         // 默认 TYPE_CLASS_TEXT 在两个地方会替学生改答案：
@@ -571,7 +595,8 @@ public class EngView {
             lp.topMargin = dp(10);
             go.setLayoutParams(lp);
             go.setOnClickListener(v -> {
-                String in = et.getText().toString();
+                if(answered!=null||cur!=question)return;
+                String in=et.getText().toString();
                 if (EngTrain.norm(in).isEmpty()) {
                     et.setError("请输入答案");
                     return;
@@ -601,13 +626,7 @@ public class EngView {
 
     // ── 反馈 ──────────────────────────────────────────────
     private void renderFeedback() {
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(C_BG2);
-        c.setBackground(g);
-        c.setPadding(dp(14), dp(12), dp(14), dp(14));
+        LinearLayout c=StudyUI.hero(act,verdict==EngTrain.J_RIGHT?C_TEAL:verdict==EngTrain.J_NEAR?C_AMBER:C_RED);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
@@ -625,11 +644,12 @@ public class EngView {
             head.setText("✗ 不对");
             head.setTextColor(C_RED);
         }
-        head.setTextSize(15);
+        head.setTextSize(18);
         head.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         head.setTypeface(Typeface.DEFAULT_BOLD);
         c.addView(head);
-
+        TextView label=StudyUI.eyebrow(act,"答案与语境",verdict==EngTrain.J_RIGHT?C_TEAL:C_AMBER);
+        label.setPadding(0,dp(7),0,0);c.addView(label);
         TextView ans = new TextView(act);
         String ansText = cur.answerText;
         // 词性题的答案也补中文名，和选项口径一致
@@ -672,9 +692,10 @@ public class EngView {
         cardBody.addView(c);
 
         TextView nxt = StudyUI.primary(act, idx + 1 >= queue.size() ? "查看总结" : "下一题");
+        final EngTrain.Item question=cur;
         nxt.setOnClickListener(v -> {
-            idx++;
-            next();
+            if(cur!=question||answered==null)return;
+            idx++;next();
         });
         footer.addView(nxt, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -689,7 +710,8 @@ public class EngView {
         footer.removeAllViews();
         footer.setVisibility(View.GONE);
 
-        LinearLayout c = StudyUI.panel(act);
+        LinearLayout c=StudyUI.hero(act,StudyUI.MINT);
+        c.addView(StudyUI.eyebrow(act,"本轮学习回顾",StudyUI.MINT));
         c.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -700,11 +722,14 @@ public class EngView {
         TextView t = new TextView(act);
         int total = right + wrong;
         t.setText(total == 0 ? "这批词没有可用题目" : "这一轮做完了");
-        t.setTextSize(23);
+        t.setTextSize(26);
         t.setTextColor(C_FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         c.addView(t);
-
+        if(total>0){
+            TextView score=StudyUI.numeral(act,(right*100/total)+"%",44,right*100/total>=70?StudyUI.MINT:C_AMBER);
+            score.setPadding(0,dp(10),0,dp(5));c.addView(score);
+        }
         TextView s = new TextView(act);
         s.setText("答对 " + right + " 题，答错 " + wrong + " 题"
                 + (total > 0 ? "\n正确率 " + (right * 100 / total) + "%" : ""));

@@ -19,17 +19,22 @@ public class MiniPlot extends View {
     private Expr.Node node;
     private PlotGeom.View geom;
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint axis = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint axis=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint surface=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grid=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
     public MiniPlot(Context c) {
         super(c);
         line.setStyle(Paint.Style.STROKE);
-        line.setStrokeWidth(dp(1.7f));
+        line.setStrokeWidth(dp(2f));
         line.setStrokeCap(Paint.Cap.ROUND);
         axis.setStyle(Paint.Style.STROKE);
         axis.setStrokeWidth(dp(1f));
-        axis.setColor(0x33383F4C);
+        axis.setColor(StudyUI.mix(StudyUI.LINE,StudyUI.MUTED,.34f));
+        surface.setColor(StudyUI.BG);
+        grid.setColor(StudyUI.LINE);grid.setStrokeWidth(dp(.6f));
+        setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     public void set(Expr.Node n, int color) {
@@ -67,8 +72,14 @@ public class MiniPlot extends View {
         c.save();
         c.clipRect(0, 0, w, h);
 
+        c.drawRoundRect(0,0,w,h,dp(7),dp(7),surface);
         // 每格都重新建 View：范围固定，才能横向比较形状
-        geom = new PlotGeom.View(-6, 6, -4, 4, w, h);
+        geom=new PlotGeom.View(-6,6,-4,4,w,h);
+        for(int i=-4;i<=4;i+=2)if(i!=0){
+            float x=(float)geom.px(i),y=(float)geom.py(i);
+            c.drawLine(x,0,x,h,grid);
+            if(y>0&&y<h)c.drawLine(0,y,w,y,grid);
+        }
 
         // 坐标轴
         float ax = (float) geom.px(0), ay = (float) geom.py(0);

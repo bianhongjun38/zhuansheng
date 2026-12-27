@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -81,6 +82,7 @@ public class SyncView {
     private TextView tvStatus;
     private TextView btnPush;
     private TextView btnPull;
+    private ProgressBar operationProgress;
     private OnDone onDone;
 
     private boolean busy;
@@ -148,17 +150,27 @@ public class SyncView {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(18), dp(4), dp(18), dp(18));
 
-        TextView hint = new TextView(act);
-        hint.setText("进度存进你自己 GitHub 账号的一个私有 Gist。"
-                + "Token 只保存在本机，不会上传到任何第三方服务器。");
-        hint.setTextSize(13);
-        hint.setTextColor(C_FG3);
+        LinearLayout intro = StudyUI.hero(act, C_TEAL);
+        intro.addView(StudyUI.eyebrow(act, "备份 · 由你掌控", C_TEAL));
+        intro.addView(StudyUI.text(act, "进度随你同行", 27, C_FG, true));
+        TextView hint = StudyUI.text(act, "进度存进你自己 GitHub 账号的一个私有 Gist。"
+                + "Token 只保存在本机，不会上传到任何第三方服务器。",
+                14, C_FG2, false);
         hint.setLineSpacing(dp(5), 1f);
-        body.addView(hint);
+        hint.setPadding(0, dp(7), 0, 0);
+        intro.addView(hint);
+        body.addView(intro);
+        LinearLayout credentials = StudyUI.panel(act);
+        credentials.setPadding(dp(14), dp(10), dp(14), dp(16));
+        credentials.addView(StudyUI.eyebrow(act, "01 · 连接凭证", C_TEAL));
+        LinearLayout.LayoutParams credentialSize = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        credentialSize.topMargin = dp(12);
+        body.addView(credentials, credentialSize);
 
         // Token
         TextView tokenLabel = label("GitHub Token");
-        body.addView(tokenLabel);
+        credentials.addView(tokenLabel);
         etToken = field();
         etToken.setHint("粘贴 GitHub Token（需 gist 权限）");
         // 密码型文本：屏幕上不回显 token。
@@ -168,20 +180,27 @@ public class SyncView {
         etToken.setTypeface(Typeface.MONOSPACE);
         etToken.setId(View.generateViewId());
         tokenLabel.setLabelFor(etToken.getId());
-        body.addView(etToken);
+        credentials.addView(etToken);
 
         // Gist ID
         TextView gistLabel = label("Gist ID");
-        body.addView(gistLabel);
+        credentials.addView(gistLabel);
         etGist = field();
         etGist.setHint("首次留空，自动创建");
         etGist.setInputType(InputType.TYPE_CLASS_TEXT);
         etGist.setTypeface(Typeface.MONOSPACE);
         etGist.setId(View.generateViewId());
         gistLabel.setLabelFor(etGist.getId());
-        body.addView(etGist);
+        credentials.addView(etGist);
 
-        // 按钮行
+        // Sync actions are deliberately separate from entering credentials.
+        LinearLayout actions = StudyUI.panel(act);
+        actions.addView(StudyUI.eyebrow(act, "02 · 选择同步方向", C_AMBER));
+        actions.addView(StudyUI.text(act, "合并学习记录，不用手动覆盖本地进度。", 14, C_FG2, false));
+        LinearLayout.LayoutParams actionSize = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionSize.topMargin = dp(12);
+        body.addView(actions, actionSize);
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(20), 0, 0);
@@ -203,7 +222,11 @@ public class SyncView {
                 0, dp(48), 1f);
         qlp.setMargins(dp(6), 0, 0, 0);
         row.addView(btnPull, qlp);
-        body.addView(row);
+        actions.addView(row);
+        operationProgress = StudyUI.progress(act);
+        operationProgress.setIndeterminate(true);
+        operationProgress.setVisibility(View.GONE);
+        StudyUI.addProgress(actions, operationProgress);
 
         // 状态
         tvStatus = new TextView(act);
@@ -213,7 +236,7 @@ public class SyncView {
         tvStatus.setLineSpacing(dp(5), 1f);
         tvStatus.setPadding(dp(2), dp(16), dp(2), dp(4));
         tvStatus.setText("填好 Token 后点「上传到云端」。");
-        body.addView(tvStatus);
+        actions.addView(tvStatus);
 
         // 底部关闭
         TextView btnClose = button("关闭", C_BG3, C_FG);
@@ -225,6 +248,7 @@ public class SyncView {
         clp.setMargins(0, dp(22), 0, 0);
         body.addView(btnClose, clp);
 
+        scroller.setFillViewport(true);
         scroller.addView(body);
         root.addView(scroller, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -334,7 +358,7 @@ public class SyncView {
                 // （可能是很旧的）进度覆盖掉云端那份真正的历史记录。
                 // 同步是合并语义，读不到远端就没有合并依据，
                 // 唯一安全动作是停下来让玩家重试。
-                status(C_RED, "读取云端失败：" + msg
+                done(C_RED, "读取云端失败：" + msg
                         + "；为防止覆盖云端，本次未上传。请检查网络后重试。");
             }
         });
@@ -471,12 +495,16 @@ public class SyncView {
         busy = true;
         localChanged = false;
         setButtons(false);
+        if (dlg != null) dlg.setCancelable(false);
+        if (operationProgress != null) operationProgress.setVisibility(View.VISIBLE);
         status(C_FG2, msg);
     }
 
     private void done(int color, String msg) {
         busy = false;
         setButtons(true);
+        if (dlg != null) dlg.setCancelable(true);
+        if (operationProgress != null) operationProgress.setVisibility(View.GONE);
         status(color, msg);
         if (onDone != null) {
             boolean changed = localChanged;
@@ -489,6 +517,8 @@ public class SyncView {
     }
 
     private void setButtons(boolean enabled) {
+        if (etToken != null) etToken.setEnabled(enabled);
+        if (etGist != null) etGist.setEnabled(enabled);
         if (btnPush != null) {
             btnPush.setEnabled(enabled);
             btnPush.setAlpha(enabled ? 1f : 0.45f);
@@ -506,6 +536,7 @@ public class SyncView {
     }
 
     private void dismiss() {
+        if (busy) { status(C_FG2, "同步仍在进行，请等当前步骤完成。"); return; }
         savePrefs();
         if (dlg != null && dlg.isShowing()) dlg.dismiss();
         dlg = null;

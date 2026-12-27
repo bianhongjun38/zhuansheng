@@ -71,56 +71,45 @@ public class AtlasView {
      */
     public void open(String deep) {
         if (dlg != null && dlg.isShowing()) return;
-        dlg = new Dialog(act);
+        dlg=StudyUI.dialog(act);
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-
-        FrameLayout root = new FrameLayout(act);
+        LinearLayout root=new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // ── 顶部条 ────────────────────────────────────────────
-        LinearLayout bar = new LinearLayout(act);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
+        // A real native toolbar occupies its own space. It no longer lies underneath the WebView.
+        LinearLayout bar=new LinearLayout(act);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        bar.setBackgroundColor(C_BG2);
+        bar.setPadding(dp(12),dp(6),dp(12),dp(7));
+        bar.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
 
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(18);
-        close.setTextColor(C_FG2);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(dp(10), dp(6), dp(10), dp(6));
-        close.setOnClickListener(v -> close());
-        bar.addView(close);
+        TextView close=StudyUI.button(act,"‹",StudyUI.RAISED,C_FG);
+        close.setTextSize(24);close.setContentDescription("返回专升本");
+        close.setOnClickListener(v->close());
+        bar.addView(close,new LinearLayout.LayoutParams(dp(48),ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
+        identity.setPadding(dp(11),0,dp(6),0);
+        identity.addView(StudyUI.eyebrow(act,"原版词图  /  学习空间",StudyUI.LAVENDER));
+        TextView title=StudyUI.text(act,"雅思词图",17,C_FG,true);
+        identity.addView(title);
+        bar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
 
-        TextView title = new TextView(act);
-        title.setText("雅思词图");
-        title.setTextSize(15);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(C_FG);
-        LinearLayout.LayoutParams tlp =
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(4);
-        bar.addView(title, tlp);
-
-        TextView reload = new TextView(act);
-        reload.setText("↻");
-        reload.setTextSize(17);
-        reload.setTextColor(C_FG3);
-        reload.setGravity(Gravity.CENTER);
-        reload.setPadding(dp(10), dp(6), dp(10), dp(6));
-        reload.setOnClickListener(v -> {
-            if (web != null) web.reload();
-        });
-        bar.addView(reload);
-
-        root.addView(bar, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        // ── 加载指示 ──────────────────────────────────────────
-        final ProgressBar spin = new ProgressBar(act);
-        root.addView(spin, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+        TextView reload=StudyUI.button(act,"↻",StudyUI.RAISED,StudyUI.LAVENDER);
+        reload.setTextSize(21);reload.setContentDescription("刷新词图");
+        final LinearLayout loading=new LinearLayout(act);
+        loading.setOrientation(LinearLayout.VERTICAL);loading.setGravity(Gravity.CENTER);
+        loading.setPadding(dp(20),dp(20),dp(20),dp(20));loading.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,18));
+        final ProgressBar spin=new ProgressBar(act);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.LAVENDER));
+        loading.addView(spin,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView loadingText=StudyUI.text(act,"正在打开本地词图…",14,C_FG2,true);
+        loadingText.setPadding(0,dp(12),0,0);loading.addView(loadingText);
+        reload.setOnClickListener(v->{if(web!=null && AssetBridge.hasSite(act)){loading.setVisibility(View.VISIBLE);web.setVisibility(View.INVISIBLE);web.reload();}});
+        bar.addView(reload,new LinearLayout.LayoutParams(dp(48),ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(bar,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout body=new FrameLayout(act);body.setBackgroundColor(C_BG);
+        root.addView(body,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f));
+        body.addView(loading,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER));
 
         // ── WebView ───────────────────────────────────────────
         web = new WebView(act);
@@ -170,23 +159,24 @@ public class AtlasView {
 
             @Override
             public void onPageFinished(WebView v, String u) {
-                spin.setVisibility(View.GONE);
+                if(web!=v)return;
+                loading.setVisibility(View.GONE);
                 web.setVisibility(View.VISIBLE);
             }
         });
 
         web.setVisibility(View.INVISIBLE);
-        root.addView(web, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(web,0,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
 
         // ── 兜底：assets 没打包时给明确指引，而不是白屏 ──────
         errorView = buildError();
         errorView.setVisibility(View.GONE);
-        root.addView(errorView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        body.addView(errorView,new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
 
         if (!AssetBridge.hasSite(act)) {
-            spin.setVisibility(View.GONE);
+            loading.setVisibility(View.GONE);
+            reload.setEnabled(false);
+            reload.setAlpha(.45f);
             errorView.setVisibility(View.VISIBLE);
             web.setVisibility(View.GONE);
         } else {
@@ -207,7 +197,7 @@ public class AtlasView {
         android.view.Window w = dlg.getWindow();
         if (w != null) {
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            w.setBackgroundDrawableResource(android.R.color.black);
+            w.setBackgroundDrawableResource(android.R.color.transparent);
         }
     }
 
@@ -238,13 +228,16 @@ public class AtlasView {
     }
 
     private View buildError() {
-        LinearLayout box = new LinearLayout(act);
+        LinearLayout box=new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(28), dp(28), dp(28), dp(28));
-        box.setBackgroundColor(C_BG);
-
-        TextView h = new TextView(act);
+        box.setPadding(dp(28),dp(28),dp(28),dp(28));
+        box.setBackground(StudyUI.wash(act,StudyUI.AMBER,0));
+        box.addView(StudyUI.pill(act,"离线资源未安装",StudyUI.AMBER));
+        SummitArt icon=new SummitArt(act,SummitArt.ATLAS,StudyUI.AMBER);
+        LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(72),dp(72));ip.topMargin=dp(18);
+        box.addView(icon,ip);
+        TextView h=new TextView(act);
         h.setText("当前版本未包含词图");
         h.setTextSize(22);
         h.setTypeface(Typeface.DEFAULT_BOLD);

@@ -69,6 +69,8 @@ public class WordView {
     private ScrollView scroller;
     private TextView tvWord;
     private TextView tvPhon;
+    private TextView cardStage, exampleStage;
+    private LinearLayout wordCard;
     private TextView tvFace;     // 背面释义区
     private TextView tvExample;
     private LinearLayout bottomBar;
@@ -160,7 +162,7 @@ public class WordView {
 
         root.addView(StudyUI.header(act, title, this::dismiss));
         tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
-        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
+        tvProgress.setPadding(dp(16),dp(7),dp(16),dp(6));
         root.addView(tvProgress);
         progress = StudyUI.progress(act);
         StudyUI.addProgress(root, progress);
@@ -169,9 +171,11 @@ public class WordView {
         scroller.setFillViewport(true);
         scroller.setClipToPadding(false);
         scroller.setPadding(dp(16), dp(2), dp(16), dp(4));
-        LinearLayout card = StudyUI.panel(act);
+        LinearLayout card=StudyUI.hero(act,StudyUI.LAVENDER);
+        wordCard=card;
         card.setGravity(Gravity.CENTER);
-        card.setBackground(StudyUI.touch(act, C_BG2, 18, StudyUI.LINE));
+        card.setPadding(dp(24),dp(24),dp(24),dp(24));
+        card.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,23));
         card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         card.setOnClickListener(v -> flip());
         scroller.addView(card, new ScrollView.LayoutParams(
@@ -179,22 +183,30 @@ public class WordView {
         root.addView(scroller, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        tvWord = StudyUI.text(act, "", 38, C_FG, true);
+        cardStage=StudyUI.pill(act,"正面 · 主动回忆",StudyUI.LAVENDER);
+        card.addView(cardStage);
+        SummitArt emblem=new SummitArt(act,SummitArt.BOOK,StudyUI.LAVENDER);
+        LinearLayout.LayoutParams seal=new LinearLayout.LayoutParams(dp(58),dp(58));seal.topMargin=dp(26);seal.bottomMargin=dp(9);
+        card.addView(emblem,seal);
+        tvWord=StudyUI.text(act,"",38,C_FG,true);
         tvWord.setGravity(Gravity.CENTER);
         card.addView(tvWord);
 
-        tvPhon = StudyUI.text(act, "", 15, StudyUI.MINT, false);
+        tvPhon=StudyUI.text(act,"",16,StudyUI.LAVENDER,false);
         tvPhon.setGravity(Gravity.CENTER);
         tvPhon.setPadding(0, dp(6), 0, 0);
         card.addView(tvPhon);
 
         tvFace = StudyUI.text(act, "", 19, C_FG, false);
         tvFace.setGravity(Gravity.CENTER);
-        tvFace.setPadding(0, dp(20), 0, 0);
+        tvFace.setPadding(dp(12),dp(19),dp(12),dp(12));
         tvFace.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         card.addView(tvFace);
 
-        tvExample = StudyUI.text(act, "", 15, C_FG2, false);
+        exampleStage=StudyUI.eyebrow(act,"例句与搭配",StudyUI.TEAL);
+        exampleStage.setGravity(Gravity.CENTER);
+        exampleStage.setPadding(0,dp(18),0,0);card.addView(exampleStage);
+        tvExample=StudyUI.text(act,"",15,C_FG2,false);
         tvExample.setGravity(Gravity.CENTER);
         tvExample.setPadding(dp(4), dp(14), dp(4), 0);
         tvExample.setLineSpacing(dp(5), 1f);
@@ -202,7 +214,8 @@ public class WordView {
 
         bottomBar = new LinearLayout(act);
         bottomBar.setGravity(Gravity.CENTER);
-        bottomBar.setPadding(dp(16), dp(10), dp(16), dp(12));
+        bottomBar.setPadding(dp(16),dp(10),dp(16),dp(12));
+        bottomBar.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
         root.addView(bottomBar);
 
         dlg.setContentView(root);
@@ -211,13 +224,21 @@ public class WordView {
     private void render() {
         if (idx >= queue.size()) { finish(); return; }
         final JSONObject w = queue.get(idx);
-        flipped = false;
+        flipped=false;
+        cardStage.setText("正面 · 主动回忆");
+        cardStage.setTextColor(StudyUI.LAVENDER);
+        cardStage.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,12));
+        wordCard.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,23));
+        exampleStage.setVisibility(View.GONE);
+        tvFace.setBackground(null);
 
         tvProgress.setText("第 " + (idx + 1) + " / " + queue.size() + " 张   ·   已认识 " + known);
         progress.setMax(queue.size());
         progress.setProgress(idx);
         scroller.scrollTo(0, 0);
-        tvWord.setText(w.optString("w", ""));
+        String term=w.optString("w","");
+        tvWord.setText(term);
+        tvWord.setTextSize(term.length()>14?27:term.length()>9?32:38);
         String ph = w.optString("ph", "");
         tvPhon.setText(ph);
         tvPhon.setVisibility(ph.isEmpty() ? View.GONE : View.VISIBLE);
@@ -240,6 +261,11 @@ public class WordView {
         if (flipped || idx >= queue.size()) return;
         JSONObject w = queue.get(idx);
         flipped = true;
+        cardStage.setText("背面 · 核对掌握");
+        cardStage.setTextColor(StudyUI.TEAL);
+        cardStage.setBackground(StudyUI.wash(act,StudyUI.TEAL,12));
+        wordCard.setBackground(StudyUI.wash(act,StudyUI.TEAL,23));
+        tvFace.setBackground(StudyUI.wash(act,StudyUI.TEAL,14));
         tvFace.setTextColor(C_FG);
         tvFace.setTextSize(19);
         String pos = w.optString("pos", "");
@@ -258,7 +284,8 @@ public class WordView {
             tvExample.setText(phr);
         }
 
-        tvExample.setVisibility(tvExample.length() == 0 ? View.GONE : View.VISIBLE);
+        tvExample.setVisibility(tvExample.length()==0?View.GONE:View.VISIBLE);
+        exampleStage.setVisibility(tvExample.length()==0?View.GONE:View.VISIBLE);
         bottomBar.removeAllViews();
 
         TextView no = StudyUI.button(act, "再练一次", C_BG3, StudyUI.PEACH);

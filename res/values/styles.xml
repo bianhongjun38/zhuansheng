@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#0B161B</item>
-        <item name="android:navigationBarColor">#0B161B</item>
-        <item name="android:windowBackground">#0B161B</item>
-        <item name="android:colorBackground">#0B161B</item>
-        <item name="android:colorPrimary">#13242B</item>
-        <item name="android:colorAccent">#76E4C4</item>
-        <item name="android:colorControlHighlight">#3576E4C4</item>
+        <item name="android:statusBarColor">#101522</item>
+        <item name="android:navigationBarColor">#101522</item>
+        <item name="android:windowBackground">#101522</item>
+        <item name="android:colorBackground">#101522</item>
+        <item name="android:colorPrimary">#192332</item>
+        <item name="android:colorAccent">#86E4BE</item>
+        <item name="android:colorControlHighlight">#3586E4BE</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:textColorPrimary">#ECF6F4</item>
-        <item name="android:textColorSecondary">#B4CACB</item>
+        <item name="android:textColorPrimary">#F6F1E7</item>
+        <item name="android:textColorSecondary">#C3CBD5</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorControlNormal">#A4B4C5</item>
+        <item name="android:colorControlActivated">#86E4BE</item>
         <item name="android:windowNoTitle">true</item>
     </style>
 </resources>

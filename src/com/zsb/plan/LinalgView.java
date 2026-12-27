@@ -43,7 +43,7 @@ public class LinalgView extends LinearLayout {
     private static final int C_TEAL = StudyUI.TEAL;
     private static final int C_AMBER = StudyUI.AMBER;
     private static final int C_RED = StudyUI.PINK;
-    private static final int C_BLUE = StudyUI.TEAL;
+    private static final int C_BLUE=StudyUI.BLUE;
 
     private final MainActivity act;
     private MatCanvas canvas;
@@ -71,86 +71,62 @@ public class LinalgView extends LinearLayout {
     }
 
     private void build() {
-        TextView title = new TextView(act);
-        title.setText("2 × 2 矩阵");
-        title.setTextSize(19);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(C_FG);
-        addView(title);
+        LinearLayout intro=StudyUI.hero(act,C_BLUE);
+        intro.addView(StudyUI.eyebrow(act,"矩阵实验室  /  LINEAR",C_BLUE));
+        intro.addView(StudyUI.text(act,"2 × 2 矩阵",24,C_FG,true));
+        TextView sub=StudyUI.text(act,"改矩阵，看平面怎么被拉扯。金色虚线是真实特征方向：沿它的向量只改变长度或反向。",13,C_FG2,false);
+        sub.setPadding(0,dp(5),0,0);intro.addView(sub);
+        addSection(intro);
 
-        TextView sub = new TextView(act);
-        sub.setText("改矩阵，看平面怎么被拉扯。金色虚线是特征方向 —— "
-                + "沿它的向量只变长不转向。");
-        sub.setTextSize(13);
-        sub.setTextColor(C_FG3);
-        sub.setPadding(0, dp(4), 0, dp(10));
-        addView(sub);
+        addSection(buildMatrixBox());
 
-        // ── 画布 ──
-        canvas = new MatCanvas(act);
-        // 固定高度，不用 weight。这个 View 会被包进 ScrollView 打开，
-        // 而 ScrollView 给子视图的高度上限是 UNSPECIFIED，
-        // weight=1 配 height=0 在那种情况下会算出 0 高 —— 画布直接不可见。
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
-        clp.topMargin = dp(2);
-        canvas.setLayoutParams(clp);
-        GradientDrawable cg = new GradientDrawable();
-        cg.setCornerRadius(dp(12));
-        cg.setColor(C_BG2);
-        canvas.setBackground(cg);
-        addView(canvas);
+        LinearLayout graph=StudyUI.hero(act,C_BLUE);
+        graph.setPadding(dp(13),dp(13),dp(13),dp(13));
+        graph.addView(StudyUI.eyebrow(act,"可视化 / 实际矩阵变换",C_BLUE));
+        TextView graphGuide=StudyUI.text(act,"灰网：原平面 · 蓝网：变换后",12,C_FG2,false);
+        graphGuide.setPadding(0,dp(5),0,dp(8));graph.addView(graphGuide);
+        canvas=new MatCanvas(act);canvas.setBackground(StudyUI.round(act,C_BG,13,StudyUI.LINE));
+        canvas.setClipToOutline(true);canvas.setContentDescription("矩阵坐标变换图");
+        graph.addView(canvas,new LinearLayout.LayoutParams(-1,dp(286)));
+        graph.addView(StudyUI.eyebrow(act,"预设 · 点按即可观察变换",StudyUI.LAVENDER));
+        graph.addView(buildPresets());addSection(graph);
 
-        // ── 读数 ──
-        tvInfo = new TextView(act);
-        tvInfo.setTextSize(13);
-        tvInfo.setTextColor(C_FG2);
-        tvInfo.setPadding(dp(2), dp(8), dp(2), dp(6));
-        tvInfo.setLineSpacing(dp(3), 1f);
-        addView(tvInfo);
+        LinearLayout readings=StudyUI.hero(act,C_BLUE);
+        readings.addView(StudyUI.eyebrow(act,"实时读数  /  行列式、秩、迹、特征值",C_BLUE));
+        tvInfo=StudyUI.text(act,"",14,C_FG2,false);
+        tvInfo.setPadding(0,dp(10),0,0);tvInfo.setLineSpacing(dp(4),1f);
+        readings.addView(tvInfo);addSection(readings);
 
-        // ── 矩阵输入 ──
-        addView(buildMatrixBox());
-
-        // ── 预设 ──
-        addView(buildPresets());
-
-        // ── 说明 ──
-        tvDesc = new TextView(act);
-        tvDesc.setTextSize(12);
-        tvDesc.setTextColor(C_FG2);
-        tvDesc.setLineSpacing(dp(4), 1f);
-        tvDesc.setPadding(dp(10), dp(10), dp(10), dp(10));
-        GradientDrawable dg = new GradientDrawable();
-        dg.setCornerRadius(dp(10));
-        dg.setColor(C_BG3);
-        tvDesc.setBackground(dg);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(10);
-        tvDesc.setLayoutParams(dlp);
-        addView(tvDesc);
-
+        LinearLayout explainer=StudyUI.hero(act,StudyUI.LAVENDER);
+        explainer.addView(StudyUI.eyebrow(act,"怎样理解这个变换",StudyUI.LAVENDER));
+        tvDesc=StudyUI.text(act,"",13.5f,C_FG2,false);
+        tvDesc.setLineSpacing(dp(4),1f);tvDesc.setPadding(0,dp(9),0,0);
+        explainer.addView(tvDesc);addSection(explainer);
         refresh(false);
+    }
+
+    private void addSection(View v){
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(12);addView(v,lp);
     }
 
     /** 2×2 输入框，按矩阵的样子摆（两行两列 + 括号）。 */
     private View buildMatrixBox() {
-        LinearLayout wrap = new LinearLayout(act);
-        wrap.setOrientation(HORIZONTAL);
-        wrap.setGravity(Gravity.CENTER_VERTICAL);
-        wrap.setPadding(0, dp(6), 0, dp(2));
-
-        TextView lb = new TextView(act);
+        LinearLayout wrap=StudyUI.hero(act,C_TEAL);
+        wrap.addView(StudyUI.eyebrow(act,"编辑系数 · A",C_TEAL));
+        LinearLayout matrixRow=new LinearLayout(act);
+        matrixRow.setGravity(Gravity.CENTER);matrixRow.setPadding(0,dp(10),0,dp(10));
+        wrap.addView(matrixRow);
+        TextView lb=new TextView(act);
         lb.setText("A =");
         lb.setTextSize(15);
         lb.setTypeface(Typeface.DEFAULT_BOLD);
         lb.setTextColor(C_FG2);
         lb.setPadding(dp(2), 0, dp(8), 0);
-        wrap.addView(lb);
+        matrixRow.addView(lb);
 
         // 左括号
-        wrap.addView(bracket(true));
+        matrixRow.addView(bracket(true));
 
         LinearLayout grid = new LinearLayout(act);
         grid.setOrientation(VERTICAL);
@@ -168,7 +144,7 @@ public class LinalgView extends LinearLayout {
             for (int c = 0; c < 2; c++) {
                 EditText e = new EditText(act);
                 e.setText(init[r * 2 + c]);
-                e.setTextSize(14);
+                e.setTextSize(15);
                 e.setTextColor(C_TEAL);
                 e.setGravity(Gravity.CENTER);
                 e.setSingleLine(true);
@@ -176,14 +152,11 @@ public class LinalgView extends LinearLayout {
                 e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
                         | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
                         | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
-                GradientDrawable g = new GradientDrawable();
-                g.setCornerRadius(dp(6));
-                g.setColor(C_BG3);
-                e.setMinHeight(dp(44));
+                e.setMinHeight(dp(48));
                 e.setContentDescription("第 " + (r + 1) + " 行，第 " + (c + 1) + " 列");
                 e.setBackground(StudyUI.field(act));
                 e.setPadding(dp(4), dp(5), dp(4), dp(5));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(60),ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.leftMargin = dp(3);
                 lp.rightMargin = dp(3);
                 e.setLayoutParams(lp);
@@ -192,25 +165,12 @@ public class LinalgView extends LinearLayout {
             }
             grid.addView(row);
         }
-        wrap.addView(grid);
-        wrap.addView(bracket(false));
+        matrixRow.addView(grid);
+        matrixRow.addView(bracket(false));
 
-        TextView go = new TextView(act);
-        go.setText("变换");
-        go.setTextSize(13);
-        go.setTypeface(Typeface.DEFAULT_BOLD);
-        go.setTextColor(StudyUI.BG);
-        go.setGravity(Gravity.CENTER);
-        GradientDrawable gg = new GradientDrawable();
-        gg.setCornerRadius(dp(8));
-        gg.setColor(C_TEAL);
-        go.setBackground(StudyUI.touch(act, C_TEAL, 12, 0));
-        go.setMinHeight(dp(48));
-        go.setPadding(dp(14), dp(9), dp(14), dp(9));
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.leftMargin = dp(10);
-        go.setLayoutParams(glp);
+        TextView go=StudyUI.button(act,"变换",C_TEAL,C_BG);
+        go.setTextSize(15);
+        go.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
         go.setOnClickListener(v -> {
             readInputs();
             hideIme();
@@ -241,16 +201,8 @@ public class LinalgView extends LinearLayout {
         row.setPadding(0, dp(8), 0, 0);
         for (int i = 0; i < Linalg.PRESETS.length; i++) {
             final Linalg.Mat m = Linalg.PRESETS[i];
-            TextView b = new TextView(act);
-            b.setText(Linalg.PRESET_NAMES[i]);
-            b.setTextSize(11.5f);
-            b.setTextColor(C_FG2);
-            b.setGravity(Gravity.CENTER);
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(14));
-            g.setColor(C_BG3);
-            b.setBackground(g);
-            b.setPadding(dp(12), dp(7), dp(12), dp(7));
+            TextView b=StudyUI.button(act,Linalg.PRESET_NAMES[i],C_BG3,StudyUI.LAVENDER);
+            b.setTextSize(12.5f);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -352,6 +304,7 @@ public class LinalgView extends LinearLayout {
         root.addView(StudyUI.header(act, "线性变换", () -> dlg.dismiss()));
         root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         dlg.setContentView(root);
+        dlg.setOnDismissListener(d->{if(body.anim!=null)body.anim.cancel();});
         dlg.show();
     }
 
@@ -382,11 +335,11 @@ public class LinalgView extends LinearLayout {
 
             pAxis.setStyle(Paint.Style.STROKE);
             pAxis.setStrokeWidth(dp0(1.3f));
-            pAxis.setColor(0xFF527278);
+            pAxis.setColor(StudyUI.mix(StudyUI.LINE,StudyUI.SECONDARY,.48f));
 
             pBlue.setStyle(Paint.Style.STROKE);
-            pBlue.setStrokeWidth(dp0(1.1f));
-            pBlue.setColor(0x8862D5D0);
+            pBlue.setStrokeWidth(dp0(1.3f));
+            pBlue.setColor(0xAAA8C7FF);
 
             pFill.setStyle(Paint.Style.FILL);
 
@@ -407,7 +360,8 @@ public class LinalgView extends LinearLayout {
             pTeal.setColor(C_TEAL);
 
             pText.setColor(C_FG2);
-            pText.setTextSize(dp0(9.5f));
+            pText.setTextSize(dp0(10.5f));
+            pText.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         }
 
         private float dp0(float v) {
@@ -460,9 +414,9 @@ public class LinalgView extends LinearLayout {
             }
             path.close();
             // 翻面（det<0）用红色，正常用蓝色 —— 一眼看出手性变了没有
-            pFill.setColor(det > 0 ? 0x3362D5D0 : 0x33FF9DAD);
+            pFill.setColor(det>0?0x3386E4BE:0x44F6A6B5);
             c.drawPath(path, pFill);
-            pFill.setColor(det > 0 ? 0x5562D5D0 : 0x55FF9DAD);
+            pFill.setColor(det>0?0x9986E4BE:0x99F6A6B5);
             pFill.setStyle(Paint.Style.STROKE);
             pFill.setStrokeWidth(dp0(1.2f));
             c.drawPath(path, pFill);
@@ -551,8 +505,8 @@ public class LinalgView extends LinearLayout {
         private void dotLabel(Canvas c, float x, float y, int color, String label) {
             pFill.setColor(color);
             c.drawCircle(x, y - dp0(3), dp0(3), pFill);
-            pText.setColor(C_FG3);
-            c.drawText(label, x + dp0(7), y, pText);
+            pText.setColor(C_FG2);
+            c.drawText(label,x+dp0(7),y,pText);
         }
 
         private float px(float cx, float scale, double x) {

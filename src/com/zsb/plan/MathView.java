@@ -97,12 +97,11 @@ public class MathView {
         // 页签
         LinearLayout tabs = new LinearLayout(act);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setPadding(dp(10), 0, dp(10), dp(8));
+        tabs.setPadding(dp(12),dp(7),dp(12),dp(8));
         String[] names = {"函数图像", "求导公式", "求导练习"};
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            TextView tv = new TextView(act);
-            tv.setText(names[i]);
+            TextView tv=StudyUI.button(act,names[i],StudyUI.SURFACE,StudyUI.SECONDARY);
             tv.setTextSize(13.5f);
             tv.setMinHeight(dp(48));
             tv.setGravity(Gravity.CENTER);
@@ -135,46 +134,43 @@ public class MathView {
     private void render() {
         for (int i = 0; i < 3; i++) {
             boolean on = i == tab;
-            tabBtn[i].setTextColor(on ? C_BG : C_FG3);
-            tabBtn[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            int accent=tabAccent(i);
+            tabBtn[i].setTextColor(on?C_BG:C_FG2);
+            tabBtn[i].setTypeface(Typeface.create(on?"sans-serif-medium":"sans-serif",Typeface.NORMAL));
             tabBtn[i].setSelected(on);
-            tabBtn[i].setBackground(StudyUI.touch(act, on ? StudyUI.MINT : C_BG2, 12, C_LINE));
+            tabBtn[i].setBackground(StudyUI.touch(act,on?accent:C_BG2,13,on?0:C_LINE));
         }
         body.removeAllViews();
+        TextView section=StudyUI.eyebrow(act,tab==0?"01 / 图像实验室":tab==1?"02 / 公式手册":"03 / 求导训练",tabAccent(tab));
+        section.setPadding(dp(2),dp(5),0,dp(9));body.addView(section);
         if (tab == 0) renderPlot();
         else if (tab == 1) renderTable();
         else renderPractice();
     }
 
-    private LinearLayout card(String title) {
-        LinearLayout c = StudyUI.panel(act);
-        c.setPadding(dp(12), dp(12), dp(12), dp(12));
+    private int tabAccent(int page){return page==0?StudyUI.TEAL:page==1?StudyUI.BLUE:StudyUI.AMBER;}
+
+    private LinearLayout card(String title){return card(title,tabAccent(tab));}
+
+    private LinearLayout card(String title,int accent) {
+        LinearLayout c=StudyUI.hero(act,accent);
+        c.setPadding(dp(14),dp(15),dp(14),dp(15));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
         c.setLayoutParams(lp);
         if (title != null) {
-            TextView t = new TextView(act);
-            t.setText(title);
-            t.setTextSize(15);
-            t.setTextColor(C_FG);
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setPadding(0, 0, 0, dp(6));
+            TextView t=StudyUI.text(act,title,18,C_FG,true);
+            t.setPadding(0,0,0,dp(9));
+            if(android.os.Build.VERSION.SDK_INT>=28)t.setAccessibilityHeading(true);
             c.addView(t);
         }
         return c;
     }
 
     private TextView btn(String text, int color) {
-        TextView b = new TextView(act);
-        b.setText(text);
-        b.setTextSize(12.5f);
-        b.setTextColor(color);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(12), dp(8), dp(12), dp(8));
-        b.setMinHeight(dp(44));
-        b.setBackground(StudyUI.touch(act, C_BG3, 10, C_LINE));
+        TextView b=StudyUI.button(act,text,C_BG3,color);
+        b.setTextSize(13.5f);b.setPadding(dp(9),dp(8),dp(9),dp(8));
         return b;
     }
 
@@ -234,7 +230,7 @@ public class MathView {
             b.setTextColor(isBack ? C_RED : C_FG);
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setGravity(Gravity.CENTER);
-            b.setPadding(0, dp(9), 0, dp(9));
+            b.setPadding(0,dp(8),0,dp(8));b.setMinHeight(dp(44));
             // 按下要变样，否则手指按下去没有任何反馈，
             // 用户根本不知道点中没有 —— 实机反馈就是这个问题。
             b.setBackground(pressable(dp(7)));
@@ -564,10 +560,12 @@ public class MathView {
         EditText et = new EditText(act);
         et.setText(exprText);
         et.setTextColor(C_FG);
-        et.setTextSize(15);
-        et.setBackgroundColor(C_BG3);
-        et.setPadding(dp(10), dp(8), dp(10), dp(8));
-        et.setMinHeight(dp(42));
+        et.setTextSize(18);
+        et.setBackground(StudyUI.field(act));
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setPadding(dp(13),dp(11),dp(13),dp(11));
+        et.setContentDescription("函数表达式");
+        et.setMinHeight(dp(54));
         // setSingleLine(true) 会把 EditText 的高度按"单行无内边距"算死，
         // 但这里上下各有 8dp 内边距 —— 结果输入框比内容矮，文字顶出
         // 自己的框，压到下面那行提示（实机截图里"右括号多了 1 个"
@@ -584,7 +582,7 @@ public class MathView {
         TextView hint = new TextView(act);
         hint.setText("可以写 x、pi、e；sin cos tan ln lg sqrt abs exp；2x、3sin(x)、(x+1)(x-1) 都认。"
                 + "\n下面有按键，不用切输入法符号页。");
-        hint.setTextSize(11);
+        hint.setTextSize(12);
         hint.setTextColor(C_FG3);
         hint.setPadding(0, dp(6), 0, dp(8));
         c1.addView(hint);
@@ -596,17 +594,14 @@ public class MathView {
         c1.addView(keyHint);
         updateKeyHint(ExprInput.unclosedParens(exprText));
 
-        c1.addView(buildKeypad());
-        c1.addView(buildTemplates());
-        c1.addView(buildOutline());
+        LinearLayout helpers=new LinearLayout(act);helpers.setOrientation(LinearLayout.VERTICAL);
+        helpers.addView(buildKeypad());helpers.addView(buildTemplates());helpers.addView(buildOutline());
+        helpers.setVisibility(View.GONE);
 
         LinearLayout row1 = new LinearLayout(act);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         TextView go = btn("画出来", C_BG);
-        GradientDrawable gg = new GradientDrawable();
-        gg.setCornerRadius(dp(8));
-        gg.setColor(C_TEAL);
-        go.setBackground(gg);
+        go.setBackground(StudyUI.touch(act,C_TEAL,14,0));
         go.setOnClickListener(v -> {
             exprText = etExpr.getText().toString();
             draw();
@@ -624,6 +619,15 @@ public class MathView {
         reset.setLayoutParams(rlp);
         row1.addView(reset);
         c1.addView(row1);
+        TextView reveal=btn("展开输入辅助 · 键盘与模板",StudyUI.BLUE);
+        LinearLayout.LayoutParams helpLp=new LinearLayout.LayoutParams(-1,-2);helpLp.topMargin=dp(8);
+        c1.addView(reveal,helpLp);c1.addView(helpers);
+        reveal.setOnClickListener(v->{
+            boolean open=helpers.getVisibility()!=View.VISIBLE;
+            helpers.setVisibility(open?View.VISIBLE:View.GONE);
+            reveal.setText(open?"收起输入辅助":"展开输入辅助 · 键盘与模板");
+            reveal.setSelected(open);
+        });
 
         LinearLayout row2 = new LinearLayout(act);
         row2.setOrientation(LinearLayout.HORIZONTAL);
@@ -639,28 +643,21 @@ public class MathView {
         zout.setLayoutParams(zlp);
         zout.setOnClickListener(v -> { if (plot != null) plot.zoomBy(1.6); });
         row2.addView(zout);
-        c1.addView(row2);
         body.addView(c1);
 
-        // 画布
-        LinearLayout c2 = new LinearLayout(act);
-        c2.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g2 = new GradientDrawable();
-        g2.setCornerRadius(dp(12));
-        g2.setColor(StudyUI.BG);
-        c2.setBackground(g2);
-        c2.setClipToOutline(true);
-        LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
-        c2lp.bottomMargin = dp(10);
-        c2.setLayoutParams(c2lp);
-
-        plot = new PlotView(act);
-        plot.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        c2.addView(plot);
-        body.addView(c2);
+        // Keep the actual graph visible before the optional large reference panels.
+        LinearLayout c2=card("函数图像",StudyUI.TEAL);
+        c2.addView(StudyUI.text(act,"拖动平移 · 双指缩放 · 开启切线后点图取值",12,C_FG2,false));
+        LinearLayout legend=new LinearLayout(act);legend.setGravity(Gravity.CENTER_VERTICAL);
+        legend.setPadding(0,dp(8),0,dp(9));
+        legend.addView(StudyUI.pill(act,"实线 f(x)",C_PURPLE),new LinearLayout.LayoutParams(0,-2,1f));
+        legend.addView(StudyUI.pill(act,"虚线 f′",C_AMBER),new LinearLayout.LayoutParams(0,-2,1f));
+        legend.addView(StudyUI.pill(act,"切线",StudyUI.LAVENDER),new LinearLayout.LayoutParams(0,-2,1f));
+        c2.addView(legend);
+        plot=new PlotView(act);plot.setBackground(StudyUI.round(act,C_BG,12,C_LINE));
+        plot.setClipToOutline(true);plot.setContentDescription("函数坐标图");
+        c2.addView(plot,new LinearLayout.LayoutParams(-1,dp(286)));
+        c2.addView(row2);body.addView(c2);
 
         // 显示开关
         LinearLayout c3 = card("显示");
@@ -672,7 +669,8 @@ public class MathView {
             if (plot == null) return;
             boolean nv = !plot.isShowDeriv();
             plot.setShowDeriv(nv);
-            swD.setTextColor(nv ? C_AMBER : C_FG3);
+            swD.setSelected(nv);swD.setTextColor(nv?C_AMBER:C_FG3);
+            swD.setBackground(nv?StudyUI.wash(act,C_AMBER,13):StudyUI.touch(act,C_BG3,13,C_LINE));
             updateInfo();
         });
         switches.addView(swD, new LinearLayout.LayoutParams(0,
@@ -687,16 +685,19 @@ public class MathView {
             if (plot == null) return;
             boolean nv = !plot.isShowTangent();
             plot.setShowTangent(nv);
-            swT.setTextColor(nv ? C_PURPLE : C_FG3);
+            swT.setSelected(nv);swT.setTextColor(nv?StudyUI.LAVENDER:C_FG3);
+            swT.setBackground(nv?StudyUI.wash(act,StudyUI.LAVENDER,13):StudyUI.touch(act,C_BG3,13,C_LINE));
             updateInfo();
         });
         switches.addView(swT);
         c3.addView(switches);
+        TextView reading=StudyUI.eyebrow(act,"实时读数 · 零点与切线",StudyUI.TEAL);
+        reading.setPadding(0,dp(12),0,dp(7));c3.addView(reading);
 
         tvPlotInfo = new TextView(act);
-        tvPlotInfo.setTextSize(12);
-        tvPlotInfo.setTextColor(C_FG2);
-        tvPlotInfo.setPadding(0, dp(8), 0, 0);
+        tvPlotInfo.setTextSize(13);
+        tvPlotInfo.setTextColor(C_FG2);tvPlotInfo.setBackground(StudyUI.wash(act,StudyUI.TEAL,12));
+        tvPlotInfo.setPadding(dp(12),dp(12),dp(12),dp(12));
         tvPlotInfo.setLineSpacing(dp(3), 1f);
         c3.addView(tvPlotInfo);
         body.addView(c3);
@@ -729,9 +730,8 @@ public class MathView {
 
         draw();
 
-        for (int i = 0; i < 3; i++) if (false) tabBtn[i].setText("");
-        if (swD != null && plot != null && plot.isShowDeriv()) swD.setTextColor(C_AMBER);
-        if (swT != null && plot != null && plot.isShowTangent()) swT.setTextColor(C_PURPLE);
+        if(plot!=null&&plot.isShowDeriv()){swD.setSelected(true);swD.setTextColor(C_AMBER);}
+        if(plot!=null&&plot.isShowTangent()){swT.setSelected(true);swT.setTextColor(StudyUI.LAVENDER);}
 
         plot.setOnPick((x, y, slope) -> updateInfo());
     }
@@ -793,16 +793,15 @@ public class MathView {
 
     // ══ ② 求导公式对照表 ═════════════════════════════════
     private void renderTable() {
-        TextView intro = new TextView(act);
-        intro.setText("点任意一行 → 直接画它的图像，并叠出它的导数曲线。"
-                + "\n表里每一条都由 MathTest 用「符号求导 + 数值差分」双重验证过，抄错会当场报错。");
-        intro.setTextSize(11.5f);
-        intro.setTextColor(C_FG3);
-        intro.setPadding(dp(4), 0, dp(4), dp(10));
-        intro.setLineSpacing(dp(3), 1f);
-        body.addView(intro);
-
-        Map<String, List<DerivTable.Row>> groups = DerivTable.grouped();
+        Map<String,List<DerivTable.Row>> groups=DerivTable.grouped();
+        int total=0;for(List<DerivTable.Row> values:groups.values())total+=values.size();
+        LinearLayout cover=card("求导规则",StudyUI.BLUE);
+        LinearLayout details=new LinearLayout(act);details.setGravity(Gravity.CENTER_VERTICAL);
+        details.addView(StudyUI.numeral(act,Integer.toString(total),43,StudyUI.BLUE));
+        TextView count=StudyUI.text(act," 条公式  ·  "+groups.size()+" 个分类",13,C_FG2,true);
+        count.setPadding(dp(8),0,0,0);details.addView(count,new LinearLayout.LayoutParams(0,-2,1f));cover.addView(details);
+        cover.addView(StudyUI.text(act,"点任意公式即可打开原函数图像。可开启导数曲线，比较函数与变化趋势。",13,C_FG2,false));
+        body.addView(cover);
         for (Map.Entry<String, List<DerivTable.Row>> e : groups.entrySet()) {
             LinearLayout c = card(e.getKey() + " · " + e.getValue().size() + " 条");
             for (DerivTable.Row r : e.getValue()) c.addView(rowView(r));
@@ -876,11 +875,9 @@ public class MathView {
     private View rowView(final DerivTable.Row r) {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(8), dp(8), dp(8), dp(8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(8));
-        bg.setColor(C_BG3);
-        row.setBackground(bg);
+        row.setPadding(dp(12),dp(8),dp(12),dp(12));
+        row.setBackground(StudyUI.touch(act,C_BG3,13,C_LINE));
+        row.setOnClickListener(v->{exprText=r.expr;tab=0;render();});
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(6);
@@ -891,17 +888,13 @@ public class MathView {
 
         TextView name = new TextView(act);
         name.setText(r.name);
-        name.setTextSize(12);
-        name.setTextColor(C_FG3);
+        name.setTextSize(14);
+        name.setTextColor(C_FG);name.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(name, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView go = new TextView(act);
-        go.setText("画图 ›");
-        go.setTextSize(11.5f);
-        go.setTextColor(C_TEAL);
-        go.setTypeface(Typeface.DEFAULT_BOLD);
-        go.setPadding(dp(8), 0, dp(2), 0);
+        TextView go=StudyUI.button(act,"画图 ›",C_BG,C_TEAL);
+        go.setTextSize(12);
         go.setOnClickListener(v -> {
             exprText = r.expr;
             tab = 0;
@@ -926,9 +919,10 @@ public class MathView {
         // 里面的 e 会被 Expr 当成欧拉数常量折成 2.718282，
         // 界面上就会出现 "2.718282^x" —— 审计渲染图当场抓到的。
         // r.show / r.showDer 只用于纯文本场合（列表标题、说明）。
-        row.addView(formula(r.expr, C_FG, 16f));
+        row.addView(StudyUI.eyebrow(act,"原函数",StudyUI.BLUE));
+        row.addView(formula(r.expr,C_FG,18f));
         row.addView(hintLabel("↓ 求导"));
-        row.addView(formula(r.der, C_AMBER, 16f));
+        row.addView(formula(r.der,C_AMBER,18f));
 
         if (!r.note.isEmpty()) {
             TextView note = new TextView(act);
@@ -945,14 +939,19 @@ public class MathView {
     private void renderPractice() {
         if (quizF == null) nextQuiz();
 
-        LinearLayout c1 = card("算它的导数");
-        TextView tvF = new TextView(act);
-        tvF.setText("f(x) =  " + Expr.mathText(quizF));
-        tvF.setTextSize(19);
-        tvF.setTextColor(C_FG);
-        tvF.setTypeface(Typeface.DEFAULT_BOLD);
-        tvF.setPadding(0, dp(4), 0, dp(10));
-        c1.addView(tvF);
+        LinearLayout c1=card("算它的导数",StudyUI.AMBER);
+        LinearLayout stats=new LinearLayout(act);stats.setGravity(Gravity.CENTER_VERTICAL);
+        stats.addView(StudyUI.pill(act,"本轮 "+quizAll+" 题",StudyUI.BLUE));
+        TextView score=StudyUI.numeral(act,quizAll>0?(quizRight*100/quizAll)+"%":"—",31,C_AMBER);
+        score.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);stats.addView(score,new LinearLayout.LayoutParams(0,-2,1f));
+        c1.addView(stats);
+        c1.addView(StudyUI.text(act,"已答对 "+quizRight+" 题",13,C_FG2,false));
+        TextView formulaLabel=StudyUI.eyebrow(act,"题目 · f(x) =",C_AMBER);
+        formulaLabel.setPadding(0,dp(15),0,0);c1.addView(formulaLabel);
+        FormulaView question=new FormulaView(act);question.setTextColor(C_FG);question.setTextSize(24);
+        question.setPadding(0,dp(5),0,dp(12));question.setExpr(quizF);
+        question.setContentDescription("f(x) = "+Expr.mathText(quizF));
+        c1.addView(question,new LinearLayout.LayoutParams(-1,-2));
 
         TextView tvAsk = new TextView(act);
         tvAsk.setText("写下 f′(x)：");
@@ -964,14 +963,14 @@ public class MathView {
         et.setHint("例如 2x+1、cos(x)、1/x");
         et.setHintTextColor(StudyUI.MUTED);
         et.setTextColor(C_FG);
-        et.setTextSize(16);
-        et.setBackgroundColor(C_BG3);
-        et.setPadding(dp(10), dp(8), dp(10), dp(8));
+        et.setTextSize(18);
+        et.setTypeface(Typeface.MONOSPACE);et.setBackground(StudyUI.field(act));
+        et.setPadding(dp(12),dp(11),dp(12),dp(11));
         // 同 buildInput 里的修法：setSingleLine 会把高度算死，
         // 带内边距时文字会顶出框外。
         et.setMaxLines(1);
-        et.setMinHeight(dp(44));
-        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        et.setMinHeight(dp(54));
+        et.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         c1.addView(et);
 
         LinearLayout row = new LinearLayout(act);
@@ -979,10 +978,7 @@ public class MathView {
         row.setPadding(0, dp(8), 0, 0);
 
         TextView check = btn("对答案", C_BG);
-        GradientDrawable gg = new GradientDrawable();
-        gg.setCornerRadius(dp(8));
-        gg.setColor(C_TEAL);
-        check.setBackground(gg);
+        check.setBackground(StudyUI.touch(act,C_TEAL,14,0));
         check.setOnClickListener(v -> {
             String in = et.getText().toString();
             quizMsg = judgeDeriv(quizF, in);
@@ -1004,7 +1000,8 @@ public class MathView {
         body.addView(c1);
 
         if (!quizMsg.isEmpty()) {
-            LinearLayout c2 = card("结果");
+            LinearLayout c2=card("结果",quizMsg.startsWith("✓")?C_TEAL:C_RED);
+            c2.addView(StudyUI.eyebrow(act,"本次答案反馈",quizMsg.startsWith("✓")?C_TEAL:C_RED));
             TextView t = new TextView(act);
             t.setText(quizMsg);
             t.setTextSize(13);

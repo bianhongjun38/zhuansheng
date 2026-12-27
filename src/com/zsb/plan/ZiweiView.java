@@ -91,12 +91,28 @@ public class ZiweiView {
             return;
         }
 
-        dlg = StudyUI.dialog(act);
+        if(dlg!=null&&dlg.isShowing())return;
+        dlg=StudyUI.dialog(act);
+        final Dialog host=dlg;
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        root.addView(StudyUI.header(act, "紫微斗数", () -> dlg.dismiss()));
+        LinearLayout toolbar=new LinearLayout(act);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(12),dp(6),dp(12),dp(6));
+        toolbar.setBackground(StudyUI.wash(act,StudyUI.LAVENDER,0));
+        TextView back=StudyUI.button(act,"‹",StudyUI.RAISED,StudyUI.TEXT);
+        back.setTextSize(24);back.setContentDescription("返回");
+        back.setOnClickListener(v->host.dismiss());
+        toolbar.addView(back,new LinearLayout.LayoutParams(dp(48),ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
+        identity.setPadding(dp(11),0,dp(7),0);
+        identity.addView(StudyUI.eyebrow(act,"离线工具  /  传统命理·娱乐参考",StudyUI.LAVENDER));
+        identity.addView(StudyUI.text(act,"紫微斗数",18,StudyUI.TEXT,true));
+        toolbar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        toolbar.addView(StudyUI.pill(act,"本机",StudyUI.LAVENDER));
+        root.addView(toolbar);
 
         FrameLayout box = new FrameLayout(act);
         root.addView(box, new LinearLayout.LayoutParams(
@@ -122,7 +138,7 @@ public class ZiweiView {
             @JavascriptInterface
             public void close() {
                 act.runOnUiThread(() -> {
-                    if (dlg != null && dlg.isShowing()) dlg.dismiss();
+                    if(host.isShowing())host.dismiss();
                 });
             }
             /** 排盘结果的纯文本，供将来分享/导出用。当前页面未调用。 */
@@ -140,8 +156,22 @@ public class ZiweiView {
             }
         }, "ZiweiHost");
 
-        TextView error = StudyUI.text(act, "无法打开排盘工具", 16, StudyUI.PINK, true);
-        error.setGravity(Gravity.CENTER);
+        LinearLayout error=StudyUI.hero(act,StudyUI.PINK);
+        error.setGravity(Gravity.CENTER_HORIZONTAL);
+        error.addView(StudyUI.pill(act,"加载失败",StudyUI.PINK));
+        TextView errorTitle=StudyUI.text(act,"无法打开排盘工具",21,StudyUI.TEXT,true);
+        errorTitle.setPadding(0,dp(11),0,dp(6));errorTitle.setGravity(Gravity.CENTER);
+        error.addView(errorTitle);
+        TextView errorDetails=StudyUI.text(act,"请重试打开本地资源。学习数据不会因此被清除。",13,StudyUI.SECONDARY,false);
+        errorDetails.setGravity(Gravity.CENTER);errorDetails.setPadding(0,0,0,dp(16));error.addView(errorDetails);
+        TextView retry=StudyUI.button(act,"重试",StudyUI.LAVENDER,StudyUI.BG);
+        retry.setOnClickListener(v->{
+            if(web==null||!host.isShowing())return;
+            error.setVisibility(View.GONE);web.setVisibility(View.INVISIBLE);
+            if(loading!=null)loading.setVisibility(View.VISIBLE);
+            web.reload();
+        });
+        error.addView(retry);
         error.setVisibility(View.GONE);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
@@ -169,6 +199,7 @@ public class ZiweiView {
 
             @Override
             public void onPageFinished(WebView v, String u) {
+                if(v!=web)return;
                 if (loading != null) loading.setVisibility(View.GONE);
                 if (error.getVisibility() == View.GONE) v.setVisibility(View.VISIBLE);
             }
@@ -177,7 +208,7 @@ public class ZiweiView {
             public void onReceivedError(WebView v, WebResourceRequest req,
                                         android.webkit.WebResourceError err) {
                 // 只报主文档的错；子资源失败（比如图标）不打扰用户
-                if (req != null && req.isForMainFrame()) {
+                if (v==web&&req != null && req.isForMainFrame()) {
                     if (loading != null) loading.setVisibility(View.GONE);
                     v.setVisibility(View.GONE);
                     error.setVisibility(View.VISIBLE);
@@ -189,19 +220,27 @@ public class ZiweiView {
         box.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        box.addView(error, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        ProgressBar spinner = new ProgressBar(act);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.MINT));
-        loading = spinner;
-        box.addView(loading, new FrameLayout.LayoutParams(
-                dp(36), dp(36), Gravity.CENTER));
+        FrameLayout.LayoutParams errorParams=new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER);
+        errorParams.setMargins(dp(20),dp(12),dp(20),dp(12));
+        box.addView(error,errorParams);
+        LinearLayout loader=StudyUI.hero(act,StudyUI.LAVENDER);loader.setGravity(Gravity.CENTER);
+        ProgressBar spinner=new ProgressBar(act);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.LAVENDER));
+        loader.addView(spinner,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView message=StudyUI.text(act,"正在准备本地排盘…",13,StudyUI.SECONDARY,true);
+        message.setPadding(0,dp(12),0,0);loader.addView(message);
+        loading=loader;
+        box.addView(loading,new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER));
 
         WebView chart = web;
         dlg.setOnDismissListener(d -> {
             chart.stopLoading();
             chart.removeJavascriptInterface("ZiweiHost");
             box.removeView(chart);
+            if(web==chart){web=null;loading=null;}
+            if(dlg==host)dlg=null;
             chart.destroy();
         });
         web.loadUrl(AssetBridge.ZIWEI_ENTRY);

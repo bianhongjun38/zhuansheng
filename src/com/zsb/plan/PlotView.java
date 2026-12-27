@@ -30,12 +30,12 @@ public class PlotView extends View {
 
     private static final int C_BG = StudyUI.BG;
     private static final int C_GRID = StudyUI.LINE;
-    private static final int C_AXIS = 0xFF527278;
+    private static final int C_AXIS=StudyUI.mix(StudyUI.LINE,StudyUI.SECONDARY,.48f);
     private static final int C_TICK = StudyUI.MUTED;
     private static final int C_CURVE = StudyUI.MINT;
     private static final int C_DERIV = StudyUI.AMBER;
     private static final int C_ROOT = StudyUI.PINK;
-    private static final int C_TANGENT = StudyUI.TEAL;
+    private static final int C_TANGENT=StudyUI.LAVENDER;
 
     private final PlotGeom.View view = new PlotGeom.View();
     private final Paint pGrid = new Paint();
@@ -43,7 +43,9 @@ public class PlotView extends View {
     private final Paint pCurve = new Paint();
     private final Paint pDeriv = new Paint();
     private final Paint pTick = new Paint();
-    private final Paint pRoot = new Paint();
+    private final Paint pRoot=new Paint();
+    private final Paint pTickHalo=new Paint();
+    private final Paint pPointRing=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pTangent = new Paint();
 
     private Expr.Node f;        // 当前函数
@@ -70,38 +72,44 @@ public class PlotView extends View {
         super(c, a);
         setBackgroundColor(C_BG);
         pGrid.setColor(C_GRID);
-        pGrid.setStrokeWidth(dp(1));
+        pGrid.setStrokeWidth(dp(.8f));
+        pGrid.setAntiAlias(true);
         pGrid.setStyle(Paint.Style.STROKE);
 
         pAxis.setColor(C_AXIS);
-        pAxis.setStrokeWidth(dp(1.2f));
+        pAxis.setStrokeWidth(dp(1.3f));
+        pAxis.setAntiAlias(true);
         pAxis.setStyle(Paint.Style.STROKE);
 
         pCurve.setColor(C_CURVE);
-        pCurve.setStrokeWidth(dp(2.2f));
+        pCurve.setStrokeWidth(dp(2.4f));
         pCurve.setStyle(Paint.Style.STROKE);
         pCurve.setAntiAlias(true);
         pCurve.setStrokeJoin(Paint.Join.ROUND);
         pCurve.setStrokeCap(Paint.Cap.ROUND);
 
         pDeriv.setColor(C_DERIV);
-        pDeriv.setStrokeWidth(dp(1.4f));
+        pDeriv.setStrokeWidth(dp(1.8f));
         pDeriv.setStyle(Paint.Style.STROKE);
         pDeriv.setAntiAlias(true);
         pDeriv.setPathEffect(new android.graphics.DashPathEffect(
                 new float[]{dp(6), dp(4)}, 0));
 
         pTick.setColor(C_TICK);
-        pTick.setTextSize(dp(10));
+        pTick.setTextSize(dp(10.5f));
         pTick.setAntiAlias(true);
         pTick.setTypeface(Typeface.MONOSPACE);
+        pTickHalo.set(pTick);pTickHalo.setColor(C_BG);pTickHalo.setStyle(Paint.Style.STROKE);
+        pTickHalo.setStrokeWidth(dp(3f));pTickHalo.setStrokeJoin(Paint.Join.ROUND);
+        pPointRing.setColor(C_BG);pPointRing.setStyle(Paint.Style.STROKE);pPointRing.setStrokeWidth(dp(1.4f));
 
         pRoot.setColor(C_ROOT);
         pRoot.setStyle(Paint.Style.FILL);
         pRoot.setAntiAlias(true);
 
         pTangent.setColor(C_TANGENT);
-        pTangent.setStrokeWidth(dp(1.6f));
+        pTangent.setStrokeWidth(dp(1.9f));
+        pTangent.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(3),dp(3)},0));
         pTangent.setStyle(Paint.Style.STROKE);
         pTangent.setAntiAlias(true);
     }
@@ -219,18 +227,21 @@ public class PlotView extends View {
         double stepX = PlotGeom.niceStep(view.spanX(), view.w, dp(72));
         double stepY = PlotGeom.niceStep(view.spanY(), view.h, dp(64));
 
-        float axisY = (float) view.py(0);
-        if (axisY < 0 || axisY > view.h) axisY = view.h - dp(4);
-        float axisX = (float) view.px(0);
-        if (axisX < 0 || axisX > view.w) axisX = dp(40);
+        float axisY=(float)view.py(0);
+        float axisX=(float)view.px(0);
+        boolean xVisible=axisX>=0&&axisX<=view.w;
+        boolean yVisible=axisY>=0&&axisY<=view.h;
+        if(!yVisible)axisY=view.h-dp(17);
+        if(!xVisible)axisX=dp(2);
 
         double x0 = Math.ceil(view.xMin / stepX) * stepX;
         for (double x = x0; x <= view.xMax + stepX * 1e-9; x += stepX) {
             if (isZeroLine(x, stepX)) continue;
             float px = (float) view.px(x);
             String t = PlotGeom.tickLabel(x, stepX);
-            pTick.setTextAlign(Paint.Align.CENTER);
-            c.drawText(t, px, axisY + dp(14), pTick);
+            float half=pTick.measureText(t)/2f;
+            drawTick(c,t,clamp(px,half+dp(2),view.w-half-dp(2)),
+                    clamp(axisY+dp(14),dp(12),view.h-dp(3)),Paint.Align.CENTER);
         }
 
         double y0 = Math.ceil(view.yMin / stepY) * stepY;
@@ -238,12 +249,19 @@ public class PlotView extends View {
             if (isZeroLine(y, stepY)) continue;
             float py = (float) view.py(y);
             String t = PlotGeom.tickLabel(y, stepY);
-            pTick.setTextAlign(Paint.Align.LEFT);
-            c.drawText(t, axisX + dp(4), py + dp(4), pTick);
+            drawTick(c,t,clamp(axisX+dp(4),dp(2),view.w-pTick.measureText(t)-dp(2)),
+                    clamp(py+dp(4),dp(12),view.h-dp(3)),Paint.Align.LEFT);
         }
         // 原点
-        pTick.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("O", axisX - dp(3), axisY + dp(13), pTick);
+        if(xVisible&&yVisible)drawTick(c,"O",clamp(axisX-dp(3),dp(10),view.w-dp(2)),
+                clamp(axisY+dp(13),dp(12),view.h-dp(3)),Paint.Align.RIGHT);
+    }
+
+    private float clamp(float v,float lo,float hi){return hi<lo?(lo+hi)*.5f:Math.max(lo,Math.min(hi,v));}
+
+    private void drawTick(Canvas c,String t,float x,float y,Paint.Align align){
+        pTick.setTextAlign(align);pTickHalo.setTextAlign(align);
+        c.drawText(t,x,y,pTickHalo);c.drawText(t,x,y,pTick);
     }
 
     // ── 曲线 ──────────────────────────────────────────────
@@ -290,7 +308,8 @@ public class PlotView extends View {
         for (Double r : rs) {
             float px = (float) view.px(r);
             float py = (float) view.py(0);
-            c.drawCircle(px, py, dp(3.4f), pRoot);
+            c.drawCircle(px,py,dp(3.6f),pRoot);
+            c.drawCircle(px,py,dp(3.6f),pPointRing);
         }
     }
 
@@ -306,7 +325,10 @@ public class PlotView extends View {
         double yb = y + k * (xb - x);
         c.drawLine((float) view.px(xa), (float) view.py(ya),
                 (float) view.px(xb), (float) view.py(yb), pTangent);
-        c.drawCircle((float) view.px(x), (float) view.py(y), dp(4), pRoot);
+        pRoot.setColor(C_TANGENT);
+        c.drawCircle((float)view.px(x),(float)view.py(y),dp(4.4f),pRoot);
+        c.drawCircle((float)view.px(x),(float)view.py(y),dp(4.4f),pPointRing);
+        pRoot.setColor(C_ROOT);
     }
 
     private Double tangentX = null;

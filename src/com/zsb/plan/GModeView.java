@@ -3,6 +3,12 @@ package com.zsb.plan;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.DashPathEffect;
+import android.content.res.ColorStateList;
+import android.widget.ProgressBar;
 import android.graphics.drawable.GradientDrawable;
 import android.widget.ScrollView;
 import android.util.TypedValue;
@@ -37,6 +43,8 @@ public class GModeView extends LinearLayout {
     private static final int C_GREEN = 0xFF8CDFAB;
     private static final int C_RED = StudyUI.PINK;
     private static final int C_AMBER = StudyUI.AMBER;
+    // Only freshly generated routes are edge-constrained. Old raw maps preserve their access.
+    private static final String EDGE_MAP_PREFIX = "r2:";
 
     private final GStore store;
     private final GameData data;
@@ -46,9 +54,13 @@ public class GModeView extends LinearLayout {
     private ScrollView scroller;
     private TextView headerTitle;
     private TextView headerStatus;
+    // Legacy in-progress encounters keep their original UI/rules; all new fights use DeckSession.
     private GBattleView battleView;
+    private DeckBattleView deckView;
+    private List<DeckBattle.Card> shopOffers;
     private Runnable onExit;
     private boolean routeSelectionLocked;
+    private boolean nonBattlePanelOpen, nodeChoiceCommitted;
 
 
     public GModeView(Context c, GStore s) {
@@ -65,7 +77,8 @@ public class GModeView extends LinearLayout {
     private void build() {
         LinearLayout head = new LinearLayout(getContext());
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(16), dp(8), dp(16), dp(8));
+        head.setPadding(dp(16), dp(12), dp(16), dp(10));
+        head.setBackgroundColor(C_BG);
 
         TextView back = StudyUI.button(getContext(), "‹", C_BG2, C_PURPLE);
         back.setTextSize(26);
@@ -80,10 +93,14 @@ public class GModeView extends LinearLayout {
         labels.setPadding(dp(12), 0, 0, 0);
         headerTitle = StudyUI.text(getContext(), "词汇塔", 22, C_FG, true);
         headerStatus = tv("", 12, C_FG2);
+        headerStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         labels.addView(headerTitle);
         labels.addView(headerStatus);
         head.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addView(head);
+        View divider = new View(getContext());
+        divider.setBackgroundColor(C_LINE);
+        addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         body = new LinearLayout(getContext());
         body.setOrientation(VERTICAL);
@@ -109,14 +126,15 @@ public class GModeView extends LinearLayout {
      * 只有战斗真正结束（onFinish 把 battleView 置 null）才回地图。
      */
     public void show() {
-        if (battleView != null) {
-            // 战斗中：保持战斗界面，只把地图滚动区藏起来
+        if (inBattle()) {
             if (scroller != null) scroller.setVisibility(View.GONE);
-            battleView.setVisibility(View.VISIBLE);
+            if (deckView != null) deckView.setVisibility(View.VISIBLE);
+            if (battleView != null) battleView.setVisibility(View.VISIBLE);
             updateHead();
             return;
         }
         if (scroller != null) scroller.setVisibility(View.VISIBLE);
+        if (nonBattlePanelOpen) { updateHead(); return; }
         if (!restoreUnfinishedFight()) renderMap();
     }
 
@@ -126,6 +144,18 @@ public class GModeView extends LinearLayout {
      * Legacy markers lacking an enemy/id acquire them at the first restore.
      */
     private boolean restoreUnfinishedFight() {
+        // A new finite deck snapshot, including a terminal pending card reward, must be
+        // reopened as that exact DeckSession, never restarted in the old quiz engine.
+        if (store.hasDeckBattle()) {
+            GameData.Enemy enemy = data.enemyById(store.battleEnemyId());
+            DeckSession session = enemy == null ? null : DeckSession.resume(store, data, enemy);
+            if (session == null) {
+                showRecoveryProblem("新词牌战斗无法读取。未重新结算，也未删除存档。");
+                return true;
+            }
+            attachDeckBattle(session, store.curRow(), store.curCol());
+            return true;
+        }
         GStore.BattleResult result = store.currentBattleResult();
         if (result != null) {
             showRestoredResult(result);
@@ -188,22 +218,57 @@ public class GModeView extends LinearLayout {
             return true;
         }
         int chestGold = mimic ? Math.max(0, store.pendingChestGold()) : -1;
-        if (!startBattle(enemy, r, c, mimic, chestGold)) {
-            showRecoveryProblem("暂时无法保存战斗，稍后可重试。");
-        }
+        showLegacyChoice(enemy, r, c, mimic, chestGold);
         return true;
+    }
+
+    /** New UI is the recommended migration path; old unfinished combat remains optional. */
+    private void showLegacyChoice(final GameData.Enemy enemy, final int row, final int col,
+                                  final boolean mimic, final int chestGold) {
+        routeSelectionLocked = true;
+        nonBattlePanelOpen = false;
+        body.removeAllViews();
+        updateHead();
+        LinearLayout paper = encounterHero("旧战局已找到 · 保存内容保留", "选择战斗方式", C_PURPLE);
+        paper.addView(StudyUI.text(getContext(), enemy.name, 20, C_FG, true));
+        paper.addView(sub("旧版保存了路线与战斗节点，但没有保存每回合的牌和能量。"
+                + "选择新版会在同一个敌人节点以保存的生命值重新开始这一战。"));
+        LinearLayout saved = new LinearLayout(getContext());
+        saved.addView(statTile("金币", String.valueOf(store.gold()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        saved.addView(statTile("已答对", String.valueOf(store.right()), C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        saved.addView(statTile("已答错", String.valueOf(store.wrong()), C_RED),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        paper.addView(saved);
+        paper.addView(sub("路线、金币、旧装备和历史学习记录会保留；未结算的战斗不会重复发奖。"));
+        paper.addView(guideRow("推荐", "新版有限牌组", "抽牌、弃牌、能量、格挡与真实奖励构筑。答题仅为选修。", C_PURPLE));
+        paper.addView(bigBtn("进入新版卡组", C_PURPLE, () -> {
+            if (inBattle() || store.hasBattleResult() || store.hasDeckBattle()) return;
+            DeckSession session = DeckSession.migrateLegacy(store, data, enemy, row, col, mimic, chestGold);
+            if (session == null) {
+                showRecoveryProblem("暂时无法迁移旧战局，未重新结算或清空记录。");
+            } else attachDeckBattle(session, row, col);
+        }));
+        paper.addView(guideRow("兼容", "旧版问答战斗", "保留原有玩法完成这一战；之后的新战斗使用新版。", C_FG2));
+        paper.addView(smallBtn("继续旧版问答", () -> {
+            if (!startLegacyBattle(enemy, row, col, mimic, chestGold))
+                showRecoveryProblem("旧战局暂时无法恢复。未删除原存档。");
+        }));
+        body.addView(paper);
+        scroller.post(() -> scroller.scrollTo(0, 0));
     }
 
     private void showRecoveryProblem(String message) {
         body.removeAllViews();
+        nonBattlePanelOpen = false;
         updateHead();
-        LinearLayout card = box();
-        card.addView(title("恢复词汇塔"));
+        LinearLayout card = encounterHero("存档恢复", "恢复词汇塔", C_AMBER);
         card.addView(sub(message));
         card.addView(bigBtn("重试", C_PURPLE, this::show));
         card.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
                 .setTitle("重新开始路线？")
-                .setMessage("这条路线的进度、金币与道具将清空。")
+                .setMessage("这条路线与本局牌组、金币、道具将清空。历史学习记录保留。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重新开始", (dialog, which) -> resetRoute()).show()));
         body.addView(card);
@@ -213,12 +278,12 @@ public class GModeView extends LinearLayout {
     private void showRestoredResult(GStore.BattleResult result) {
         body.removeAllViews();
         updateHead();
-        LinearLayout card = box();
-        card.addView(StudyUI.text(getContext(), result.win ? "胜利" : "失败",
-                28, result.win ? C_GREEN : C_RED, true));
+        LinearLayout card = encounterHero("战斗纪录 · 已保存",
+                result.win ? "胜利" : "失败", result.win ? C_GREEN : C_RED);
         GameData.Enemy enemy = data.enemyById(result.enemyId);
         if (enemy != null) card.addView(sub(enemy.name));
         card.addView(sub("已恢复上次战斗结果 · 不会重复结算"));
+        card.addView(resourceBar("生命", result.playerHp, result.playerMaxHp, C_GREEN));
         if (result.win) {
             card.addView(StudyUI.text(getContext(), "+" + result.gold + " 金币", 20, C_AMBER, true));
             if (result.chestGold > 0) card.addView(sub("含宝箱奖励 " + result.chestGold + " 金币"));
@@ -244,6 +309,10 @@ public class GModeView extends LinearLayout {
             removeView(battleView);
             battleView = null;
         }
+        if (deckView != null) {
+            removeView(deckView);
+            deckView = null;
+        }
         if (scroller != null) scroller.setVisibility(View.VISIBLE);
         renderMap();
     }
@@ -264,14 +333,14 @@ public class GModeView extends LinearLayout {
      * 和 GBattle 开局的处理保持一致。
      */
     private void updateHead() {
-        if (battleView != null) {
+        if (inBattle()) {
             headerTitle.setText("词汇塔 · 第 " + store.floorNo() + " 层");
             headerStatus.setVisibility(GONE);
             return;
         }
         headerTitle.setText("词汇塔");
         int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
-        int hp = store.curHp() < 0 ? maxHp : Math.min(store.curHp(), maxHp);
+        int hp = store.curHp() <= 0 ? maxHp : Math.min(store.curHp(), maxHp);
         headerStatus.setVisibility(VISIBLE);
         headerStatus.setText("生命 " + hp + " / " + maxHp + "    金币 " + store.gold());
         headerStatus.setTextColor(hp * 100 < maxHp * 30 ? C_RED : C_FG2);
@@ -282,6 +351,8 @@ public class GModeView extends LinearLayout {
     private void renderMap() {
         routeSelectionLocked = false;
         body.removeAllViews();
+        nonBattlePanelOpen = false;
+        nodeChoiceCommitted = false;
         updateHead();
         scroller.post(() -> scroller.scrollTo(0, 0));
 
@@ -295,9 +366,11 @@ public class GModeView extends LinearLayout {
             artwork.bottomMargin = dp(12);
             body.addView(art, artwork);
 
-            LinearLayout intro = box();
-            intro.addView(StudyUI.text(getContext(), "开始攀登", 30, C_FG, true));
-            intro.addView(sub("答对词义才能用词牌攻击。每回合可以用能量攻击或留下手牌。"));
+            LinearLayout intro = encounterHero("词汇塔 · 路线构筑", "开始攀登", C_PURPLE);
+            intro.addView(sub("在岔路口选择风险与补给，在战场用真实词牌对战。学习词义不阻塞出牌。"));
+            intro.addView(guideRow("01", "看清敌方意图", "本回合该攻击、防守还是保留资源？", C_TEAL));
+            intro.addView(guideRow("02", "组建你的牌组", "从真实牌组抽牌、消耗能量、弃牌并选择奖励；词义题仅是选修。", C_AMBER));
+            intro.addView(guideRow("03", "攀登与成长", "战斗、营地、商店和奇遇构成每一条路线。", C_ORANGE));
             intro.addView(bigBtn("开始新路线", C_PURPLE, this::newMap));
             body.addView(intro);
             return;
@@ -313,32 +386,44 @@ public class GModeView extends LinearLayout {
         List<GameData.Node> current = map.row(row);
         boolean choosing = col < 0 || col >= current.size();
         final int nextRow = choosing ? row : row + 1;
-        List<Integer> reachable = new ArrayList<>();
-        if (choosing) {
-            for (int i = 0; i < current.size(); i++) reachable.add(i);
-        } else {
-            for (int index : current.get(col).next) reachable.add(index);
-        }
+        List<Integer> reachable = reachableNodes(map, row, col);
 
-        LinearLayout status = box();
-        LinearLayout statusRow = new LinearLayout(getContext());
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout floor = new LinearLayout(getContext());
-        floor.setOrientation(VERTICAL);
-        floor.addView(StudyUI.text(getContext(), "第 " + store.floorNo() + " 层", 28, C_FG, true));
-        floor.addView(sub("路线 " + (store.layer() + 1) + "  ·  进度 " + (row + 1) + " / " + map.rows()));
-        statusRow.addView(floor, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView bag = StudyUI.button(getContext(), "背包", C_BG3, C_FG);
+        LinearLayout status = encounterHero("当前远征 · 第 " + (store.layer() + 1) + " 张地图",
+                "第 " + store.floorNo() + " 层", C_PURPLE);
+        LinearLayout summary = new LinearLayout(getContext());
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        summary.addView(statTile("路线进度", (row + 1) + " / " + map.rows(), C_FG),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        summary.addView(statTile("金币", String.valueOf(store.gold()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView bag = StudyUI.button(getContext(), "牌组", C_BG3, C_FG);
         bag.setOnClickListener(v -> showBag());
-        statusRow.addView(bag);
-        status.addView(statusRow);
-        status.addView(sub("答对 " + store.right() + "    答错 " + store.wrong()
-                + "    特殊词 " + store.specialCount() + "    道具 " + store.itemCount()));
+        summary.addView(bag);
+        status.addView(summary);
+        int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
+        int hp = store.curHp() <= 0 ? maxHp : Math.min(store.curHp(), maxHp);
+        status.addView(resourceBar("生命", hp, maxHp, hp * 100 < maxHp * 30 ? C_RED : C_GREEN));
+        if (store.campHeal() > 0) status.addView(sub("待用补给 +" + store.campHeal()
+                + " 生命 · 下场战斗兑现"));
+        LinearLayout metrics = new LinearLayout(getContext());
+        metrics.addView(statTile("答对", String.valueOf(store.right()), C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(statTile("答错", String.valueOf(store.wrong()), C_RED),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(statTile("特殊词", String.valueOf(store.specialCount()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(statTile("道具", String.valueOf(store.itemCount()), C_FG),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        status.addView(metrics);
+        List<DeckBattle.Card> deck = DeckSession.deck(store);
+        status.addView(sub("构筑牌组 " + deck.size() + " 张 · 开战后从这副牌抽取，不按题目随机发牌。"));
         body.addView(status);
 
         if (nextRow < map.rows()) {
             LinearLayout choices = box();
+            choices.addView(eyebrow("下一步 · 路线决策", C_PURPLE));
             choices.addView(title("选择下一站"));
+            choices.addView(sub("先评估生命、金币与战斗风险。"));
             List<GameData.Node> next = map.row(nextRow);
             for (int c = 0; c < next.size(); c++) {
                 if (!reachable.contains(c)) continue;
@@ -350,45 +435,18 @@ public class GModeView extends LinearLayout {
         }
 
         LinearLayout overview = box();
+        overview.addView(eyebrow("TOWER MAP", C_TEAL));
         overview.addView(title("路线一览"));
-        overview.addView(sub("已走过的站点带有对勾，可前往的站点以彩色显示。"));
+        overview.addView(sub(store.mapRaw().startsWith(EDGE_MAP_PREFIX)
+                ? "沿连线向前；亮色节点可进入，带对勾表示已到达。"
+                : "旧路线保持原有可选站点；连线供参考，带对勾表示已到达。"));
         int firstFloor = store.floorNo() - row;
-        for (int r = 0; r < map.rows(); r++) {
-            List<GameData.Node> layer = map.row(r);
-            LinearLayout line = new LinearLayout(getContext());
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setPadding(0, dp(6), 0, 0);
-            line.addView(tv("第 " + (firstFloor + r) + " 层", 12, r == nextRow ? C_PURPLE : C_FG3),
-                    new LinearLayout.LayoutParams(dp(66), ViewGroup.LayoutParams.WRAP_CONTENT));
-            for (int c = 0; c < layer.size(); c++) {
-                final GameData.Node node = layer.get(c);
-                final int target = c;
-                boolean available = r == nextRow && reachable.contains(c);
-                boolean visited = store.isVisited(r, c) && !available;
-                int tint = available ? nodeColor(node.type) : C_FG3;
-                String text = nodeName(node.type) + (visited ? " ✓" : "");
-                TextView chip = available ? StudyUI.button(getContext(), text, C_BG3, tint) : tv(text, 12, tint);
-                if (available) {
-                    chip.setTextSize(12);
-                    chip.setPadding(dp(4), dp(4), dp(4), dp(4));
-                    chip.setOnClickListener(v -> enterNode(nextRow, target, node.type));
-                } else {
-                    chip.setGravity(Gravity.CENTER);
-                    chip.setPadding(dp(4), dp(8), dp(4), dp(8));
-                    chip.setBackground(round(C_BG, 9, C_LINE));
-                }
-                LinearLayout.LayoutParams chipSize = new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                chipSize.rightMargin = c < layer.size() - 1 ? dp(5) : 0;
-                line.addView(chip, chipSize);
-            }
-            overview.addView(line);
-        }
+        overview.addView(new RouteGraph(getContext(), map, nextRow, reachable, firstFloor));
         body.addView(overview);
 
         body.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
                 .setTitle("重新开始路线？")
-                .setMessage("这条路线的进度、金币与道具将清空。")
+                .setMessage("这条路线与本局牌组、金币、道具将清空。历史学习记录保留。")
                 .setNegativeButton("继续当前路线", null)
                 .setPositiveButton("重新开始", (dialog, which) -> resetRoute())
                 .show()));
@@ -405,9 +463,10 @@ public class GModeView extends LinearLayout {
     private View routeOption(int type, Runnable action) {
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(56));
-        row.setPadding(dp(12), dp(8), dp(12), dp(8));
-        row.setBackground(StudyUI.touch(getContext(), C_BG3, 13, C_LINE));
+        row.setMinimumHeight(dp(76));
+        row.setPadding(dp(10), dp(10), dp(12), dp(10));
+        row.setBackground(StudyUI.touch(getContext(), C_BG3, 16, C_LINE));
+        row.setContentDescription(nodeName(type) + "，" + nodeDetail(type) + "，进入");
         row.setFocusable(true);
         row.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
@@ -415,9 +474,16 @@ public class GModeView extends LinearLayout {
         size.topMargin = dp(8);
         row.setLayoutParams(size);
 
+        TextView icon = StudyUI.text(getContext(), nodeGlyph(type), 20, nodeColor(type), true);
+        icon.setGravity(Gravity.CENTER);
+        icon.setBackground(round(C_BG2, 14, nodeColor(type)));
+        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(48), dp(48));
+        iconSize.rightMargin = dp(12);
+        row.addView(icon, iconSize);
         LinearLayout text = new LinearLayout(getContext());
         text.setOrientation(VERTICAL);
-        text.addView(StudyUI.text(getContext(), nodeName(type), 16, nodeColor(type), true));
+        text.addView(StudyUI.text(getContext(), nodeName(type), 17, nodeColor(type), true));
         text.addView(tv(nodeDetail(type), 13, C_FG2));
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(StudyUI.text(getContext(), "›", 22, nodeColor(type), true));
@@ -437,12 +503,12 @@ public class GModeView extends LinearLayout {
 
     private String nodeDetail(int type) {
         switch (type) {
-            case GameData.N_SHOP: return "购买道具、特殊词或治疗";
+            case GameData.N_SHOP: return "购买词牌、移除冗余卡或治疗";
             case GameData.N_CAMP: return "休息并恢复生命";
             case GameData.N_CHEST: return "寻找金币，小心宝箱怪";
-            case GameData.N_ELITE: return "取胜可获得特殊词或道具";
+            case GameData.N_ELITE: return "高风险，取胜得到选牌奖励及旧装备";
             case GameData.N_EVENT: return "遇到随机事件并作出选择";
-            default: return "用词牌作答攻击，取胜获得金币";
+            default: return "消耗能量打牌，取胜可挑选新词牌";
         }
     }
 
@@ -452,6 +518,7 @@ public class GModeView extends LinearLayout {
             case GameData.N_CAMP: return C_ORANGE;
             case GameData.N_CHEST: return C_TEAL;
             case GameData.N_ELITE: return C_RED;
+            case GameData.N_EVENT: return 0xFFB8B1F0;
             default: return C_PURPLE;
         }
     }
@@ -470,6 +537,7 @@ public class GModeView extends LinearLayout {
     private GameData.RouteMap loadOrMakeMap() {
         String raw = store.mapRaw();
         if (raw == null || raw.isEmpty()) return null;
+        if (raw.startsWith(EDGE_MAP_PREFIX)) raw = raw.substring(EDGE_MAP_PREFIX.length());
 
         try {
             GameData.RouteMap m = new GameData.RouteMap();
@@ -528,9 +596,43 @@ public class GModeView extends LinearLayout {
         }
     }
 
-    /** 把 GameData.RouteMap 序列化成存档字符串。 */
+    /**
+     * A new r2 map uses its actual reconstructed topology; old saves had all nodes
+     * on the pending row available and retain that behavior. Both display and click
+     * validation use this method. Missing/corrupt prior visitation fails open rather
+     * than trapping the player, with no new writes to their legacy route.
+     */
+    private List<Integer> reachableNodes(GameData.RouteMap map, int row, int col) {
+        List<Integer> out = new ArrayList<>();
+        if (map == null || row < 0 || row >= map.rows()) return out;
+        List<GameData.Node> current = map.row(row);
+        boolean choosing = col < 0 || col >= current.size();
+        if (!choosing) {
+            if (row + 1 >= map.rows()) return out;
+            for (int index : current.get(col).next)
+                if (index >= 0 && index < map.row(row + 1).size() && !out.contains(index))
+                    out.add(index);
+            return out;
+        }
+        if (row > 0 && store.mapRaw().startsWith(EDGE_MAP_PREFIX)) {
+            List<GameData.Node> previous = map.row(row - 1);
+            for (int previousCol = 0; previousCol < previous.size(); previousCol++) {
+                if (!store.isVisited(row - 1, previousCol)) continue;
+                for (int index : previous.get(previousCol).next)
+                    if (index >= 0 && index < current.size() && !out.contains(index)) out.add(index);
+            }
+            if (!out.isEmpty()) {
+                java.util.Collections.sort(out);
+                return out;
+            }
+        }
+        for (int index = 0; index < current.size(); index++) out.add(index);
+        return out;
+    }
+
+    /** 把 GameData.RouteMap 序列化成新的、连线约束的存档字符串。 */
     private static String mapToRaw(GameData.RouteMap m) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(EDGE_MAP_PREFIX);
         for (int r = 0; r < m.rows(); r++) {
             if (r > 0) sb.append("|");
             List<GameData.Node> layer = m.row(r);
@@ -550,15 +652,15 @@ public class GModeView extends LinearLayout {
      * 状态，玩家一进来就在第 1 层挑路。
      */
     private void newMap() {
-        if (routeSelectionLocked || battleView != null || !store.battleNode().isEmpty()
-                || store.hasBattleResult()) return;
+        if (routeSelectionLocked || inBattle() || !store.battleNode().isEmpty()
+                || store.hasBattleResult() || store.hasDeckBattle()) return;
         routeSelectionLocked = true;
         // 走配置版：层数与节点权重由 cards.json 的 map 段决定，
         // 不再用硬编码的 12~14 层（原来那份配置是死配置，见 GameData 注释）
         GameData.RouteMap m = data.makeMapConfigured(rnd);
         store.setMap(mapToRaw(m));
         store.setVisitedClear();
-        store.markVisited(0, 0);
+        // A fresh r2 route begins before any actual node is visited.
         // row=0 且 col=-1：站在第 0 层但还没选格子 → 第 0 层全部可选
         store.setPos(0, -1);
         renderMap();
@@ -581,8 +683,8 @@ public class GModeView extends LinearLayout {
      *   宝箱       → 直接拿金币
      */
     private void enterNode(int row, int col, int type) {
-        if (routeSelectionLocked || battleView != null || !store.battleNode().isEmpty()
-                || store.hasBattleResult()) return;
+        if (routeSelectionLocked || inBattle() || !store.battleNode().isEmpty()
+                || store.hasBattleResult() || store.hasDeckBattle()) return;
         // Validate the current route as well as the captured click. A stale card from an old
         // map cannot advance the run while the selection is being removed.
         GameData.RouteMap map = loadOrMakeMap();
@@ -591,12 +693,11 @@ public class GModeView extends LinearLayout {
         int curRow = store.curRow(), curCol = store.curCol();
         if (curRow < 0 || curRow >= map.rows()) return;
         boolean choosing = curCol < 0 || curCol >= map.row(curRow).size();
-        if (choosing) {
-            if (row != curRow) return;
-        } else if (row != curRow + 1 || !map.row(curRow).get(curCol).next.contains(col)) {
-            return;
-        }
+        int targetRow = choosing ? curRow : curRow + 1;
+        if (row != targetRow || !reachableNodes(map, curRow, curCol).contains(col)) return;
         routeSelectionLocked = true;
+        nodeChoiceCommitted = false;
+        shopOffers = null;
         switch (type) {
             case GameData.N_CAMP:
             case GameData.N_SHOP:
@@ -604,6 +705,7 @@ public class GModeView extends LinearLayout {
             case GameData.N_EVENT:
                 store.setPos(row, col);
                 store.markVisited(row, col);
+                nonBattlePanelOpen = true;
                 if (type == GameData.N_CAMP) showCamp();
                 else if (type == GameData.N_SHOP) showShop();
                 else if (type == GameData.N_CHEST) openChest();
@@ -638,18 +740,22 @@ public class GModeView extends LinearLayout {
         int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
         int heal = Math.max(10, Math.round(maxHp * 0.3f));
 
-        LinearLayout card = box();
-        card.addView(title("🔥 篝火"));
-        card.addView(sub("你在火堆边坐下休息。"));
-        card.addView(sub("生命上限 " + maxHp + "，这次休息可回复 " + heal + " 点。"));
+        LinearLayout card = encounterHero("营地 · 补给", "篝火", C_ORANGE);
+        card.addView(sub("在下一场战斗前，恢复受损的体力。"));
+        int hp = store.curHp() <= 0 ? maxHp : Math.min(store.curHp(), maxHp);
+        card.addView(resourceBar("当前生命", hp, maxHp, C_ORANGE));
+        card.addView(statTile("休息收益", "+" + heal + " 生命", C_GREEN));
         body.addView(card);
 
         LinearLayout acts = box();
         acts.addView(bigBtn("休息 · 回复 " + heal + " 生命", C_ORANGE, () -> {
+            if (!takeNodeChoice()) return;
             store.addCampHeal(heal);
             flashThen("🔥 已休息：下一场战斗 +" + heal + " 生命", this::advanceAfterNode);
         }));
-        acts.addView(smallBtn("不休息，直接前进", this::advanceAfterNode));
+        acts.addView(smallBtn("不休息，直接前进", () -> {
+            if (takeNodeChoice()) advanceAfterNode();
+        }));
         body.addView(acts);
     }
 
@@ -668,85 +774,133 @@ public class GModeView extends LinearLayout {
     private void showShop() {
         body.removeAllViews();
         updateHead();
-
-        // Premier: shop prices -30%
+        int floor = Math.min(20, Math.max(0, store.floorIndex()));
         boolean premier = store.hasSpecial("premier");
-        double priceMul = premier ? 0.7 : 1.0;
+        double priceMul = premier ? .7 : 1.0;
+        LinearLayout header = encounterHero("构筑商店 · 购买 / 删牌", "山间牌铺", C_AMBER);
+        header.addView(statTile("可用金币", String.valueOf(store.gold()), C_AMBER));
+        header.addView(sub("每站完成一项交易后前进，也可不花金币。"));
+        if (premier) header.addView(sub("旧版 Premier 收藏仍享商店 30% 折扣。"));
+        body.addView(header);
 
-        LinearLayout card = box();
-        card.addView(title("🏪 商店"));
-        card.addView(sub("当前金币 " + store.gold()
-                + (premier ? "　（Premier 价格 −30%）" : "")));
-        body.addView(card);
-
-        LinearLayout acts = box();
-        int base = 30 + store.floorIndex() * 10;
-
-        // ── Specials:永久被动 ──
-        GameData.Special pick = data.randomUnownedSpecial(store, rnd);
-        final GameData.Special sp = pick;
-        int spPrice = (int) Math.round((base + 40) * priceMul);
-        if (sp != null) {
-            acts.addView(buyRow("特殊词 · " + sp.nameEn, spPrice, () -> {
-                store.addSpecial(sp.id);
-                flashThen("🏪 买到特殊词【" + sp.nameEn + "】\n效果：" + sp.effect
-                        + "\n（永久生效，可在背包查看）", this::advanceAfterNode);
-            }));
-            acts.addView(sub("　效果：" + sp.effect));
-            acts.addView(sub("　（永久被动，买了立刻生效）"));
-        } else {
-            acts.addView(sub("特殊词已集齐，没得卖了。"));
+        if (shopOffers == null) {
+            List<DeckBattle.Card> catalog = new ArrayList<>();
+            for (DeckBattle.Card card : DeckSession.catalog())
+                if (!card.key.equals("pierce") && !card.key.equals("brace")
+                        && !card.key.equals("cleave") && !card.key.equals("focus")) catalog.add(card);
+            java.util.Collections.shuffle(catalog, rnd);
+            shopOffers = new ArrayList<>(catalog.subList(0, Math.min(3, catalog.size())));
         }
-
-        // ── Items：一次性 ──
-        acts.addView(sub("──────── 道具（一次性，战斗中手动使用）────────"));
-        int shown = 0;
-        for (GameData.Item it : data.items) {
-            // 精英专属道具（price=0）不在商店卖 —— 它们只能靠打精英拿到，
-            // 否则「去精英拿装备」这条动线又会被商店替代掉。
-            if (it.price <= 0) continue;
-            if (shown >= 2) break;
-            final GameData.Item item = it;
-            int ip = (int) Math.round(item.price * priceMul);
-            acts.addView(buyRow("道具 · " + item.nameEn + "（" + item.en + "）", ip, () -> {
-                store.addItem(item.id);
-                flashThen("🏪 买到道具【" + item.nameEn + "】\n效果：" + item.desc
-                        + "\n（一次性，战斗里点道具使用）", this::advanceAfterNode);
-            }));
-            acts.addView(sub("　效果：" + item.desc));
-            shown++;
+        List<DeckBattle.Card> deck = DeckSession.deck(store);
+        LinearLayout offers = box();
+        offers.addView(eyebrow("牌组扩充", C_TEAL));
+        offers.addView(title("挑选一张新牌"));
+        offers.addView(sub("当前牌组 " + deck.size() + " / " + DeckBattle.DECK_MAX + " 张"));
+        for (DeckBattle.Card card : shopOffers) {
+            final int price = Math.max(1, (int) Math.round((34 + card.cost * 12 + floor * 2) * priceMul));
+            LinearLayout listing = deckCardPanel(card);
+            boolean afford = store.gold() >= price && deck.size() < DeckBattle.DECK_MAX;
+            TextView buy = bigBtn(afford ? "购买 · " + price + " 金币"
+                    : deck.size() >= DeckBattle.DECK_MAX ? "牌组已满"
+                    : "还差 " + (price - store.gold()) + " 金币", afford ? C_AMBER : C_BG3, () -> {
+                if (nodeChoiceCommitted) return;
+                if (DeckSession.buyCard(store, card.key, price)) {
+                    nodeChoiceCommitted = true;
+                    flashThen("获得新牌【" + card.title + " · " + card.word + "】\n" +
+                            card.description, this::advanceAfterNode);
+                } else toast("购买未完成，请检查金币与牌组容量。");
+            });
+            buy.setEnabled(afford);
+            listing.addView(buy);
+            offers.addView(listing);
         }
+        body.addView(offers);
 
-        // ── Healing ──
-        acts.addView(sub("──────── 补给 ────────"));
-        int healPrice = (int) Math.round(base * priceMul);
-        acts.addView(buyRow("回复 25 生命", healPrice, () -> {
+        LinearLayout services = box();
+        services.addView(eyebrow("精简牌组 · 补给", C_ORANGE));
+        int removePrice = Math.max(1, (int) Math.round((28 + floor * 2) * priceMul));
+        boolean canRemove = deck.size() > DeckBattle.DECK_MIN && store.gold() >= removePrice;
+        TextView remove = bigBtn(canRemove ? "移除一张牌 · " + removePrice + " 金币"
+                : deck.size() <= DeckBattle.DECK_MIN ? "已达到最小牌组 " + DeckBattle.DECK_MIN + " 张"
+                : "删牌还差 " + (removePrice - store.gold()) + " 金币",
+                canRemove ? C_ORANGE : C_BG3, () -> showRemoveCard(removePrice));
+        remove.setEnabled(canRemove);
+        services.addView(sub("精简牌组可提高核心牌在每回合被抽到的概率。"));
+        services.addView(remove);
+        int healPrice = Math.max(1, (int) Math.round((28 + floor * 2) * priceMul));
+        services.addView(buyRow("下场战斗回复 25 生命", healPrice, () -> {
             store.addCampHeal(25);
-            flashThen("🏪 已购买治疗：下一场战斗 +25 生命", this::advanceAfterNode);
+            flashThen("已购买补给：下场战斗 +25 生命", this::advanceAfterNode);
         }));
+        services.addView(smallBtn("离开商店", () -> {
+            if (takeNodeChoice()) advanceAfterNode();
+        }));
+        body.addView(services);
+    }
 
-        acts.addView(smallBtn("离开商店", this::advanceAfterNode));
-        body.addView(acts);
+    private void showRemoveCard(int price) {
+        if (nodeChoiceCommitted) return;
+        body.removeAllViews();
+        updateHead();
+        LinearLayout hero = encounterHero("构筑商店 · 精简", "移除一张牌", C_ORANGE);
+        hero.addView(sub("永久从本次远征的牌组移除所选实体牌。费用 " + price
+                + " 金币，至少保留 " + DeckBattle.DECK_MIN + " 张。"));
+        hero.addView(smallBtn("返回牌铺", this::showShop));
+        body.addView(hero);
+        List<DeckBattle.Card> deck = DeckSession.deck(store);
+        int attackCount = 0;
+        for (DeckBattle.Card card : deck) if (card.kind == DeckBattle.ATTACK) attackCount++;
+        for (DeckBattle.Card card : deck) {
+            LinearLayout panel = deckCardPanel(card);
+            TextView remove = bigBtn("移除这张 " + card.title, C_ORANGE,
+                    () -> new AlertDialog.Builder(getContext())
+                            .setTitle("移除「" + card.title + "」？")
+                            .setMessage("支付 " + price + " 金币，将这张牌从当前牌组永久移除。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("移除", (dialog, which) -> {
+                                if (nodeChoiceCommitted) return;
+                                if (DeckSession.removeCard(store, card.id, price)) {
+                                    nodeChoiceCommitted = true;
+                                    flashThen("已移除「" + card.title + "」", this::advanceAfterNode);
+                                } else toast("删牌未完成，请检查金币和牌组数量。");
+                            }).show());
+            boolean lastAttack = card.kind == DeckBattle.ATTACK && attackCount == 1;
+            remove.setEnabled(deck.size() > DeckBattle.DECK_MIN && store.gold() >= price && !lastAttack);
+            if (lastAttack) remove.setText("必须保留至少一张攻击牌");
+            panel.addView(remove);
+            body.addView(panel);
+        }
+        scroller.post(() -> scroller.scrollTo(0, 0));
+    }
 
-        showOwnedSpecials();
+    private LinearLayout deckCardPanel(DeckBattle.Card card) {
+        int tint = card.kind == DeckBattle.ATTACK ? C_ORANGE
+                : card.kind == DeckBattle.POWER ? 0xFFB8B1F0 : C_TEAL;
+        LinearLayout panel = box();
+        panel.setBackground(round(C_BG3, 16, tint));
+        panel.addView(eyebrow((card.kind == DeckBattle.ATTACK ? "攻击" :
+                card.kind == DeckBattle.POWER ? "能力" : "技能") + " · " + card.cost + " 能量", tint));
+        panel.addView(StudyUI.text(getContext(), card.title + " · " + card.word, 19, C_FG, true));
+        panel.addView(sub(card.meaning));
+        panel.addView(StudyUI.text(getContext(), card.description, 14, tint, false));
+        return panel;
     }
 
     /** 已买到的特殊词清单：名字 + 效果，让玩家随时能查。 */
     private void showOwnedSpecials() {
-        org.json.JSONArray ids = store.specials();
-        if (ids.length() == 0) return;
-        LinearLayout card = box();
-        card.addView(title("✦ 已拥有的特殊词（" + ids.length() + "）"));
+        JSONArray ids = store.specials();
+        LinearLayout panel = box();
+        panel.addView(eyebrow("旧版收藏 · 兼容属性", C_AMBER));
+        panel.addView(title("旧装备 " + ids.length() + " 件"));
+        panel.addView(sub("原收藏原样保留。新词牌对战在开场提供 "
+                + DeckSession.legacyGuard(store) + " 格挡；旧战斗仍使用旧版效果。"));
         for (int i = 0; i < ids.length(); i++) {
             String id = ids.optString(i);
-            GameData.Special s = null;
-            for (GameData.Special x : data.specials) {
-                if (x.id.equals(id)) { s = x; break; }
-            }
-            if (s == null) continue;
-            card.addView(sub("✦ " + s.nameEn + "　" + s.effect));
+            for (GameData.Special item : data.specials)
+                if (item.id.equals(id)) panel.addView(guideRow("收藏", item.nameEn,
+                        "兼容保留 · 已计入开场格挡（最多 8）", C_AMBER));
         }
-        body.addView(card);
+        body.addView(panel);
     }
 
     /** 商店一行商品：名字 + 价格 + 按钮。 */
@@ -754,29 +908,33 @@ public class GModeView extends LinearLayout {
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
-
+        row.setPadding(dp(10), dp(10), dp(10), dp(10));
+        row.setBackground(round(C_BG3, 14, C_LINE));
+        LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        outer.topMargin = dp(8);
+        row.setLayoutParams(outer);
         boolean afford = store.gold() >= price;
-
-        TextView nm = tv(name + "　" + price + " 金", 13, C_FG);
-        nm.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(nm);
-
-        TextView btn = tv(afford ? "Buy" : "Not enough gold", 12, afford ? C_AMBER : C_FG3);
-        btn.setPadding(dp(14), dp(7), dp(14), dp(7));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(8));
-        g.setColor(C_BG3);
-        g.setStroke(dp(1), afford ? C_AMBER : C_LINE);
-        btn.setBackground(g);
-        if (afford) {
-            btn.setOnClickListener(v -> {
-                if (store.spend(price)) onBuy.run();
-                else toast("金币不足");
-            });
-        }
-        row.addView(btn);
+        LinearLayout label = new LinearLayout(getContext());
+        label.setOrientation(VERTICAL);
+        label.addView(StudyUI.text(getContext(), name, 15, C_FG, true));
+        label.addView(tv(price + " 金币", 13, C_AMBER));
+        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView btn = StudyUI.button(getContext(), afford ? "购买" : "金币不足",
+                afford ? C_AMBER : C_BG2, afford ? C_BG : C_FG3);
+        btn.setContentDescription(name + "，" + price + " 金币，" + (afford ? "购买" : "金币不足"));
+        btn.setEnabled(afford);
+        if (afford) btn.setOnClickListener(v -> {
+            if (nodeChoiceCommitted || !v.isAttachedToWindow()) return;
+            if (store.spend(price)) {
+                nodeChoiceCommitted = true;
+                onBuy.run();
+            } else toast("金币不足");
+        });
+        LinearLayout.LayoutParams buy = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        buy.leftMargin = dp(8);
+        row.addView(btn, buy);
         return row;
     }
 
@@ -792,59 +950,66 @@ public class GModeView extends LinearLayout {
     private void showBag() {
         body.removeAllViews();
         updateHead();
+        List<DeckBattle.Card> deck = DeckSession.deck(store);
+        LinearLayout header = encounterHero("远征资产 · 有限牌组", "牌组与背包", C_AMBER);
+        LinearLayout metrics = new LinearLayout(getContext());
+        metrics.addView(statTile("牌组", deck.size() + " 张", C_PURPLE),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(statTile("金币", String.valueOf(store.gold()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(statTile("旧道具", String.valueOf(store.itemCount()), C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(metrics);
+        int attacks = 0, skills = 0, powers = 0;
+        for (DeckBattle.Card card : deck) {
+            if (card.kind == DeckBattle.ATTACK) attacks++;
+            else if (card.kind == DeckBattle.SKILL) skills++;
+            else powers++;
+        }
+        header.addView(sub("攻击 " + attacks + " · 技能 " + skills + " · 能力 " + powers));
+        header.addView(sub("卡牌永久加入本次远征的抽牌堆；消耗牌仅在当前战斗移除。"));
+        header.addView(smallBtn("← 返回地图", this::renderMap));
+        body.addView(header);
 
-        LinearLayout head = box();
-        head.addView(title("🎒 背包"));
-        head.addView(sub("金币 " + store.gold() + "　特殊词 " + store.specialCount()
-                + "　道具 " + store.itemCount()));
-        body.addView(head);
+        java.util.LinkedHashMap<String, Integer> count = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String, DeckBattle.Card> unique = new java.util.LinkedHashMap<>();
+        for (DeckBattle.Card card : deck) {
+            unique.put(card.key, card);
+            count.put(card.key, count.containsKey(card.key) ? count.get(card.key) + 1 : 1);
+        }
+        LinearLayout list = box();
+        list.addView(eyebrow("当前牌组 · " + unique.size() + " 种卡", C_TEAL));
+        for (DeckBattle.Card card : unique.values()) {
+            LinearLayout panel = deckCardPanel(card);
+            panel.addView(sub("数量 ×" + count.get(card.key)));
+            list.addView(panel);
+        }
+        body.addView(list);
+        showOwnedSpecials();
 
-        // ── Specials: permanent passives ──
-        LinearLayout sp = box();
-        sp.addView(title("✦ 特殊词（永久被动，买了就一直在）"));
-        sp.addView(sub("两种拿法：商店花金币买；打赢精英怪必掉一件。"));
-        org.json.JSONArray ids = store.specials();
-        if (ids.length() == 0) {
-            sp.addView(sub("还没有特殊词。"));
-        } else {
-            for (int i = 0; i < ids.length(); i++) {
-                String id = ids.optString(i);
-                GameData.Special f = null;
-                for (GameData.Special x : data.specials) {
-                    if (x.id.equals(id)) { f = x; break; }
-                }
-                if (f == null) continue;
-                sp.addView(sub("✦ " + f.nameEn + "（" + f.id + "）"));
-                sp.addView(sub("　　效果：" + f.effect));
+        LinearLayout salvage = box();
+        salvage.addView(eyebrow("旧版道具 · 兼容清单", C_TEAL));
+        salvage.addView(title("补给兑换"));
+        salvage.addView(sub("旧道具不会凭空消失。你可以保留，或在地图上将每件兑换为 15 金币。"));
+        JSONArray ids = store.items();
+        if (ids.length() == 0) salvage.addView(sub("没有待兑换的旧道具。"));
+        for (int i = 0; i < ids.length(); i++) {
+            final String id = ids.optString(i);
+            for (GameData.Item item : data.items) if (item.id.equals(id)) {
+                salvage.addView(guideRow("旧道具", item.nameEn, "地图兑换 · +15 金币", C_TEAL));
+                salvage.addView(smallBtn("兑换「" + item.nameEn + "」", () ->
+                        new AlertDialog.Builder(getContext()).setTitle("兑换旧道具？")
+                                .setMessage("这件旧道具会被消耗，获得 15 金币。")
+                                .setNegativeButton("保留", null)
+                                .setPositiveButton("兑换", (dialog, which) -> {
+                                    if (DeckSession.salvageItem(store, id)) showBag();
+                                    else toast("兑换未完成。");
+                                }).show()));
             }
         }
-        body.addView(sp);
-
-        // ── Items: one use each ──
-        LinearLayout it = box();
-        it.addView(title("🎒 道具（一次性，战斗里手动点用）"));
-        it.addView(sub("用掉就消失，战斗里点道具那一行使用。精英怪也会掉。"));
-        org.json.JSONArray iids = store.items();
-        if (iids.length() == 0) {
-            it.addView(sub("还没有道具。"));
-        } else {
-            for (int i = 0; i < iids.length(); i++) {
-                String id = iids.optString(i);
-                GameData.Item f = null;
-                for (GameData.Item x : data.items) {
-                    if (x.id.equals(id)) { f = x; break; }
-                }
-                if (f == null) continue;
-                String src = f.price > 0 ? "　售价 " + f.price + " 金" : "　精英掉落";
-                it.addView(sub("🎒 " + f.nameEn + "（" + f.en + "）" + src));
-                it.addView(sub("　　效果：" + f.desc));
-            }
-        }
-        body.addView(it);
-
-        LinearLayout back = box();
-        back.addView(smallBtn("← 返回地图", this::renderMap));
-        body.addView(back);
+        body.addView(salvage);
+        body.addView(smallBtn("← 返回地图", this::renderMap));
+        scroller.post(() -> scroller.scrollTo(0, 0));
     }
 
     /**
@@ -869,15 +1034,16 @@ public class GModeView extends LinearLayout {
 
         int gold = 20 + rnd.nextInt(30) + store.layer() * 5;
 
-        LinearLayout card = box();
-        card.addView(title("📦 宝箱"));
-        card.addView(sub("闪闪发光的箱子。打开可获得 " + gold + " 金币。"));
+        LinearLayout card = encounterHero("宝藏 · 风险未知", "遗落的宝箱", C_AMBER);
+        card.addView(statTile("潜在金币", "+" + gold, C_AMBER));
+        card.addView(sub("箱中的回报真实诱人，但也可能藏着等待你的宝箱怪。"));
         body.addView(card);
 
         LinearLayout acts = box();
         final boolean[] decided = { false };
         acts.addView(bigBtn("打开 · 拿 " + gold + " 金币", C_TEAL, () -> {
-            if (decided[0] || battleView != null || !store.battleNode().isEmpty()) return;
+            if (decided[0] || inBattle() || !store.battleNode().isEmpty()
+                    || !takeNodeChoice()) return;
             decided[0] = true;
             // 判定在这里：点下去才知道箱子里是不是有东西在等你
             if (data.rollMimic(rnd)) {
@@ -888,7 +1054,7 @@ public class GModeView extends LinearLayout {
             flashThen("📦 获得 " + gold + " 金币", this::advanceAfterNode);
         }));
         acts.addView(smallBtn("不打开，直接前进", () -> {
-            if (decided[0]) return;
+            if (decided[0] || !takeNodeChoice()) return;
             decided[0] = true;
             advanceAfterNode();
         }));
@@ -914,32 +1080,87 @@ public class GModeView extends LinearLayout {
             return;
         }
 
-        LinearLayout card = box();
-        card.addView(title("？ " + ev.title));
+        LinearLayout card = encounterHero("奇遇 · 选择有后果", ev.title, 0xFFB8B1F0);
         card.addView(sub(ev.desc));
         body.addView(card);
 
         LinearLayout acts = box();
         for (final GEvents.Option op : ev.options) {
             boolean can = op.affordable(store);
+            DeckBattle.Card reward = eventRewardCard(op);
+            // Old "base damage" and "hand size" gains changed only an in-memory
+            // quiz engine. The new mode must reward a real physical card instead.
+            String preview = op.text;
+            if (reward != null) {
+                String cost = "loseHp".equals(op.effect) ? "，最多扣 " + op.value + " 生命"
+                        : "loseMaxHp".equals(op.effect) ? "，最多扣 " + op.value + " 生命上限" : "";
+                preview += "\n" + (DeckSession.deck(store).size() >= DeckBattle.DECK_MAX
+                        ? "牌组已满，补偿 +35 金币" : "获得实体牌 · " + reward.title) + cost;
+            } else {
+                String hint = eventPreview(op);
+                if (!hint.isEmpty()) preview += "\n" + hint;
+            }
             if (can) {
-                acts.addView(bigBtn(op.text, C_PURPLE, () -> {
-                    String got = data.events.apply(op, store, data, rnd);
-                    flashThen("？ " + ev.title + "\n" + got, this::advanceAfterNode);
+                acts.addView(bigBtn(preview, C_PURPLE, () -> {
+                    if (!takeNodeChoice()) return;
+                    final String got;
+                    if (reward != null) {
+                        int loseHp = "loseHp".equals(op.effect) ? op.value : 0;
+                        int loseMax = "loseMaxHp".equals(op.effect) ? op.value : 0;
+                        got = DeckSession.eventCard(store, data, reward.key, loseHp, loseMax, 35);
+                        if (got == null) {
+                            nodeChoiceCommitted = false;
+                            toast("此次选择尚未确认保存，未推进路线。请重试。");
+                            return;
+                        }
+                    } else {
+                        got = data.events.apply(op, store, data, rnd);
+                    }
+                    flashThen("？ " + ev.title + "\n" + got
+                            + ("item".equals(op.gain) ? "\n旧收藏兼容：当前开场格挡 "
+                            + DeckSession.legacyGuard(store) : ""), this::advanceAfterNode);
                 }));
             } else {
-                // 付不起：灰底 + 明说差多少
                 int lack = op.value - store.gold();
-                acts.addView(bigBtn(op.text + "（还差 " + lack + " 金币）",
-                        C_BG3, () -> { }));
+                TextView unavailable = bigBtn(preview + "（还差 " + lack + " 金币）",
+                        C_BG3, () -> { });
+                unavailable.setEnabled(false);
+                unavailable.setTextColor(C_FG3);
+                acts.addView(unavailable);
             }
         }
         body.addView(acts);
     }
 
+    private String eventPreview(GEvents.Option option) {
+        String cost = "";
+        if ("loseHp".equals(option.effect)) cost = "最多扣 " + option.value + " 生命";
+        else if ("loseMaxHp".equals(option.effect)) cost = "最多扣 " + option.value + " 生命上限";
+        else if ("payGold".equals(option.effect)) cost = "支付 " + option.value + " 金币";
+        else if ("gamble".equals(option.effect)) cost = "成功 +" + (option.value * 2)
+                + " 金币；失败最多扣 " + Math.max(1, option.value / 3) + " 生命";
+        String gain = "";
+        if ("gold".equals(option.gain)) gain = "获得 " + option.gainValue + " 金币";
+        else if ("heal".equals(option.gain)) gain = "至多回复 " + option.gainValue + " 生命";
+        else if ("healFull".equals(option.gain)) gain = "恢复至生命上限";
+        else if ("item".equals(option.gain)) gain = "随机旧收藏 · 兼容开场格挡";
+        return cost.isEmpty() ? gain : gain.isEmpty() ? cost : cost + " · " + gain;
+    }
+
+    private DeckBattle.Card eventRewardCard(GEvents.Option option) {
+        String key;
+        if ("handSize".equals(option.gain)) key = "focus";
+        else if ("damage".equals(option.gain))
+            key = option.gainValue >= 4 ? "ignite" : option.gainValue >= 3 ? "cleave" : "rebound";
+        else return null;
+        for (DeckBattle.Card card : DeckSession.catalog()) if (card.key.equals(key)) return card;
+        return null;
+    }
+
     /** A mimic begins with its real chest node and original chest reward saved together. */
     private void startMimicFight(int chestGold) {
-        if (battleView != null || !store.battleNode().isEmpty() || store.hasBattleResult()) return;
+        if (inBattle() || !store.battleNode().isEmpty() || store.hasBattleResult()
+                || store.hasDeckBattle()) return;
         GameData.Enemy e = data.enemyById("mimic");
         if (e == null) {
             store.addGold(chestGold);
@@ -955,8 +1176,8 @@ public class GModeView extends LinearLayout {
     private void flashThen(String msg, Runnable next) {
         body.removeAllViews();
         updateHead();
-        LinearLayout card = box();
-        card.addView(title(msg));
+        LinearLayout card = encounterHero("远征记录", "本次选择已结算", C_PURPLE);
+        card.addView(sub(msg));
         body.addView(card);
         final boolean[] continued = { false };
         body.addView(bigBtn("继续", C_PURPLE, () -> {
@@ -987,20 +1208,46 @@ public class GModeView extends LinearLayout {
     public void setFightNode(int row, int col) { fightRow = row; fightCol = col; }
 
     /** 是否正处在没打完的战斗里。用于拦截系统返回键。 */
-    public boolean inBattle() { return battleView != null; }
+    public boolean inBattle() { return battleView != null || deckView != null; }
     /** System and toolbar Back share the battle's cancel-first interaction policy. */
     public boolean cancelInteraction() {
-        return battleView != null && battleView.cancelInteraction();
+        return deckView != null ? deckView.cancelInteraction()
+                : battleView != null && battleView.cancelInteraction();
     }
     public int getFightRow() { return fightRow; }
     public int getFightCol() { return fightCol; }
     public void clearFightNode() { fightRow = -1; fightCol = -1; }
 
     private boolean startBattle(GameData.Enemy e, int row, int col, boolean mimic, int chestGold) {
-        if (e == null || battleView != null || store.hasBattleResult()) return false;
+        if (e == null || inBattle() || store.hasBattleResult() || store.hasDeckBattle()) return false;
+        DeckSession session = DeckSession.begin(store, data, e, row, col, mimic, chestGold);
+        if (session == null) return false;
+        attachDeckBattle(session, row, col);
+        return true;
+    }
+
+    private void attachDeckBattle(DeckSession session, int row, int col) {
+        routeSelectionLocked = true;
+        nonBattlePanelOpen = false;
+        setFightNode(row, col);
+        body.removeAllViews();
+        if (scroller != null) scroller.setVisibility(View.GONE);
+        deckView = new DeckBattleView(getContext(), session);
+        final String id = store.battleId();
+        deckView.setOnFinish(() -> advanceAfterBattle(id));
+        deckView.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        addView(deckView);
+        updateHead();
+    }
+
+    /** Only old in-progress saves without a finite deck marker come here. */
+    private boolean startLegacyBattle(GameData.Enemy e, int row, int col, boolean mimic, int chestGold) {
+        if (e == null || inBattle() || store.hasBattleResult() || store.hasDeckBattle()) return false;
         if (!store.beginBattle(row, col, e.id, chestGold)) return false;
 
         routeSelectionLocked = true;
+        nonBattlePanelOpen = false;
         setFightNode(row, col);
         body.removeAllViews();
         if (scroller != null) scroller.setVisibility(View.GONE);
@@ -1036,14 +1283,10 @@ public class GModeView extends LinearLayout {
         }
         clearFightNode();
         endBattle();
-        // A normal defeat has reset the run. Wins and soft defeats preserve it.
-        if (result != null && (result.win || result.mimic)) {
-            int eff = Math.min(store.floorIndex(), GBattle.LEVEL_BONUS_CAP);
-            if (eff >= 2) {
-                String extra = (eff == 2 || eff == 5) ? "，能量上限 +1" : "";
-                toast("⚡ 你变强了：伤害 +" + ((eff - 1) * 8) + "%" + extra);
-            }
-        }
+        // Finite card values are explicit. Advancing doesn't silently increase damage.
+        // Old game rewards remain in the original store; new growth comes from deck construction.
+        if (result != null && (result.win || result.mimic))
+            toast("已推进路线 · 第 " + store.floorNo() + " 层");
     }
 
     /**
@@ -1080,13 +1323,188 @@ public class GModeView extends LinearLayout {
         // 现在 bestFloor 记录真实到达过的最高层（floorIndex 口径）。
         store.raiseFloor(store.floorIndex());
 
-        // 往下一层 = 变强一级。不显示 Lv. 数字，但变化本身要让玩家知道，
-        // 否则「越爬越强」这件事在界面上完全不可见。
-        // 提升封顶后就不再刷提示，免得每层都弹一句废话。
-        int eff = Math.min(store.floorIndex(), GBattle.LEVEL_BONUS_CAP);
-        if (eff >= 2) {
-            String extra = (eff == 2 || eff == 5) ? "，能量上限 +1" : "";
-            toast("⚡ 你变强了：伤害 +" + ((eff - 1) * 8) + "%" + extra);
+        // New finite cards have explicit effects; advancing the map changes route progress,
+        // not hidden card damage/energy. Legacy values remain inside legacy combat.
+        toast("已推进路线 · 第 " + store.floorNo() + " 层");
+    }
+
+    /** Only one action can settle a displayed camp/chest/event. */
+    private boolean takeNodeChoice() {
+        if (nodeChoiceCommitted) return false;
+        nodeChoiceCommitted = true;
+        return true;
+    }
+
+    private String nodeGlyph(int type) {
+        switch (type) {
+            case GameData.N_SHOP: return "商";
+            case GameData.N_CAMP: return "火";
+            case GameData.N_CHEST: return "宝";
+            case GameData.N_ELITE: return "精";
+            case GameData.N_EVENT: return "？";
+            default: return "战";
+        }
+    }
+
+    private TextView eyebrow(String label, int tint) {
+        TextView view = StudyUI.text(getContext(), label, 12, tint, true);
+        view.setLetterSpacing(.10f);
+        view.setPadding(0, dp(6), 0, dp(6));
+        return view;
+    }
+
+    private LinearLayout encounterHero(String category, String heading, int tint) {
+        LinearLayout panel = box();
+        panel.setBackground(StudyUI.wash(getContext(), tint, 22));
+        panel.setPadding(dp(17), dp(15), dp(17), dp(18));
+        panel.addView(eyebrow(category, tint));
+        TextView name = StudyUI.text(getContext(), heading, 28, C_FG, true);
+        name.setPadding(0, 0, 0, dp(4));
+        panel.addView(name);
+        return panel;
+    }
+
+    private LinearLayout statTile(String name, String value, int color) {
+        LinearLayout item = new LinearLayout(getContext());
+        item.setOrientation(VERTICAL);
+        item.setPadding(dp(3), dp(9), dp(3), dp(7));
+        item.addView(tv(name, 11, C_FG2));
+        item.addView(StudyUI.text(getContext(), value, 18, color, true));
+        return item;
+    }
+
+    private LinearLayout resourceBar(String title, int value, int max, int tint) {
+        LinearLayout wrap = new LinearLayout(getContext());
+        wrap.setOrientation(VERTICAL);
+        wrap.setPadding(0, dp(8), 0, dp(7));
+        TextView label = StudyUI.text(getContext(), title + "  " + value + " / " + max,
+                13, tint, true);
+        wrap.addView(label);
+        ProgressBar bar = StudyUI.progress(getContext());
+        bar.setMax(Math.max(1, max));
+        bar.setProgress(Math.max(0, Math.min(value, max)));
+        bar.setProgressTintList(ColorStateList.valueOf(tint));
+        LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(7));
+        line.topMargin = dp(6);
+        wrap.addView(bar, line);
+        return wrap;
+    }
+
+    private View guideRow(String tag, String heading, String detail, int tint) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(9), dp(10), dp(9));
+        row.setBackground(round(C_BG3, 14, C_LINE));
+        LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        outer.topMargin = dp(8);
+        row.setLayoutParams(outer);
+        TextView marker = StudyUI.text(getContext(), tag, 12, tint, true);
+        marker.setGravity(Gravity.CENTER);
+        marker.setBackground(round(C_BG2, 10, C_LINE));
+        LinearLayout.LayoutParams markerSize = new LinearLayout.LayoutParams(dp(47), dp(43));
+        markerSize.rightMargin = dp(10);
+        row.addView(marker, markerSize);
+        LinearLayout words = new LinearLayout(getContext());
+        words.setOrientation(VERTICAL);
+        words.addView(StudyUI.text(getContext(), heading, 15, C_FG, true));
+        words.addView(sub(detail));
+        row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    /** Connections are painted underneath real Android nodes, which remain keyboard/touch accessible. */
+    private final class RouteGraph extends LinearLayout {
+        private final GameData.RouteMap map;
+        private final List<List<TextView>> chips = new ArrayList<>();
+        private final List<LinearLayout> lines = new ArrayList<>();
+        private final int nextRow;
+        private final List<Integer> reachable;
+        private final Paint wire = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path trace = new Path();
+
+        RouteGraph(Context context, GameData.RouteMap map, int nextRow,
+                   List<Integer> reachable, int firstFloor) {
+            super(context);
+            this.map = map;
+            this.nextRow = nextRow;
+            this.reachable = new ArrayList<>(reachable);
+            setOrientation(VERTICAL);
+            setPadding(0, dp(10), 0, dp(8));
+            setClipChildren(false);
+            wire.setStrokeCap(Paint.Cap.ROUND);
+            wire.setStyle(Paint.Style.STROKE);
+            for (int r = 0; r < map.rows(); r++) {
+                LinearLayout line = new LinearLayout(context);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                line.setPadding(0, dp(r == 0 ? 2 : 14), 0, dp(2));
+                TextView floor = StudyUI.text(context, String.valueOf(firstFloor + r), 12,
+                        r == nextRow ? C_PURPLE : C_FG3, true);
+                floor.setGravity(Gravity.CENTER_VERTICAL);
+                floor.setContentDescription("第 " + (firstFloor + r) + " 层");
+                line.addView(floor, new LinearLayout.LayoutParams(dp(28), dp(54)));
+                List<TextView> layer = new ArrayList<>();
+                for (int c = 0; c < map.row(r).size(); c++) {
+                    final int target = c;
+                    final GameData.Node node = map.row(r).get(c);
+                    boolean available = r == nextRow && reachable.contains(c);
+                    boolean visited = store.isVisited(r, c) && r < nextRow;
+                    String name = nodeName(node.type);
+                    int tint = available ? nodeColor(node.type) : visited ? C_TEAL : C_FG3;
+                    String label = (visited ? "✓ " : "") + name;
+                    TextView chip = available ? StudyUI.button(context, label, C_BG3, tint)
+                            : StudyUI.text(context, label, 12, tint, true);
+                    chip.setTextSize(12);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setMinHeight(dp(54));
+                    chip.setPadding(dp(3), dp(8), dp(3), dp(8));
+                    chip.setBackground(available
+                            ? StudyUI.touch(context, C_BG3, 12, tint) : round(C_BG, 12, C_LINE));
+                    chip.setContentDescription("第 " + (firstFloor + r) + " 层 " + name
+                            + "，" + (available ? "可前往" : visited ? "已到达" : "尚未开放"));
+                    if (available) chip.setOnClickListener(v -> enterNode(nextRow, target, node.type));
+                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    size.leftMargin = dp(4);
+                    size.rightMargin = dp(4);
+                    line.addView(chip, size);
+                    layer.add(chip);
+                }
+                lines.add(line);
+                chips.add(layer);
+                addView(line);
+            }
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            for (int r = 0; r + 1 < chips.size(); r++) {
+                LinearLayout a = lines.get(r), b = lines.get(r + 1);
+                for (int c = 0; c < chips.get(r).size(); c++) {
+                    TextView from = chips.get(r).get(c);
+                    for (int toIndex : map.row(r).get(c).next) {
+                        if (toIndex < 0 || toIndex >= chips.get(r + 1).size()) continue;
+                        TextView to = chips.get(r + 1).get(toIndex);
+                        boolean active = r + 1 == nextRow && reachable.contains(toIndex)
+                                && store.isVisited(r, c);
+                        boolean walked = store.isVisited(r, c) && store.isVisited(r + 1, toIndex)
+                                && r + 1 < nextRow;
+                        wire.setColor(active ? C_PURPLE : walked ? C_TEAL : C_LINE);
+                        wire.setStrokeWidth(dp(active || walked ? 2 : 1));
+                        wire.setPathEffect(active || walked ? null
+                                : new DashPathEffect(new float[]{dp(3), dp(4)}, 0));
+                        float ax = a.getLeft() + from.getLeft() + from.getWidth() / 2f;
+                        float ay = a.getTop() + from.getBottom();
+                        float bx = b.getLeft() + to.getLeft() + to.getWidth() / 2f;
+                        float by = b.getTop() + to.getTop(), mid = (ay + by) / 2f;
+                        trace.reset();
+                        trace.moveTo(ax, ay);
+                        trace.cubicTo(ax, mid, bx, mid, bx, by);
+                        canvas.drawPath(trace, wire);
+                    }
+                }
+            }
+            super.dispatchDraw(canvas);
         }
     }
 
@@ -1101,7 +1519,7 @@ public class GModeView extends LinearLayout {
         LinearLayout b = new LinearLayout(getContext());
         b.setOrientation(VERTICAL);
         b.setBackground(round(C_BG2, 18, C_LINE));
-        b.setPadding(dp(14), dp(13), dp(14), dp(13));
+        b.setPadding(dp(15), dp(15), dp(15), dp(15));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(11);
@@ -1110,7 +1528,7 @@ public class GModeView extends LinearLayout {
     }
 
     private TextView title(String s) {
-        TextView t = tv(s, 19, C_FG);
+        TextView t = tv(s, 21, C_FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
@@ -1136,7 +1554,9 @@ public class GModeView extends LinearLayout {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         size.topMargin = dp(8);
         button.setLayoutParams(size);
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(v -> {
+            if (v.isAttachedToWindow()) action.run();
+        });
         return button;
     }
 

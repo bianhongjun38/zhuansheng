@@ -67,12 +67,28 @@ public class MathToolView {
             return;
         }
 
-        dlg = StudyUI.dialog(act);
+        if(dlg!=null&&dlg.isShowing())return;
+        dlg=StudyUI.dialog(act);
+        final Dialog host=dlg;
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        root.addView(StudyUI.header(act, "数学工具", () -> dlg.dismiss()));
+        LinearLayout toolbar=new LinearLayout(act);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(12),dp(6),dp(12),dp(6));
+        toolbar.setBackground(StudyUI.wash(act,StudyUI.BLUE,0));
+        TextView back=StudyUI.button(act,"‹",StudyUI.RAISED,StudyUI.TEXT);
+        back.setTextSize(24);back.setContentDescription("返回");
+        back.setOnClickListener(v->host.dismiss());
+        toolbar.addView(back,new LinearLayout.LayoutParams(dp(48),ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout identity=new LinearLayout(act);identity.setOrientation(LinearLayout.VERTICAL);
+        identity.setPadding(dp(11),0,dp(7),0);
+        identity.addView(StudyUI.eyebrow(act,"本地计算  /  数学工具箱",StudyUI.BLUE));
+        identity.addView(StudyUI.text(act,"数学工具",18,StudyUI.TEXT,true));
+        toolbar.addView(identity,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+        toolbar.addView(StudyUI.pill(act,"本机",StudyUI.BLUE));
+        root.addView(toolbar);
 
         android.widget.FrameLayout box = new android.widget.FrameLayout(act);
         root.addView(box, new LinearLayout.LayoutParams(
@@ -99,13 +115,27 @@ public class MathToolView {
             @JavascriptInterface
             public void close() {
                 act.runOnUiThread(() -> {
-                    if (dlg != null && dlg.isShowing()) dlg.dismiss();
+                    if(host.isShowing())host.dismiss();
                 });
             }
         }, "MathHost");
 
-        TextView loadError = StudyUI.text(act, "无法打开数学工具", 16, StudyUI.PINK, true);
-        loadError.setGravity(Gravity.CENTER);
+        LinearLayout loadError=StudyUI.hero(act,StudyUI.PINK);
+        loadError.setGravity(Gravity.CENTER_HORIZONTAL);
+        loadError.addView(StudyUI.pill(act,"加载失败",StudyUI.PINK));
+        TextView errorTitle=StudyUI.text(act,"无法打开数学工具",21,StudyUI.TEXT,true);
+        errorTitle.setPadding(0,dp(11),0,dp(6));errorTitle.setGravity(Gravity.CENTER);
+        loadError.addView(errorTitle);
+        TextView errorDetails=StudyUI.text(act,"请重试打开本地资源。学习数据不会因此被清除。",13,StudyUI.SECONDARY,false);
+        errorDetails.setGravity(Gravity.CENTER);errorDetails.setPadding(0,0,0,dp(16));loadError.addView(errorDetails);
+        TextView retry=StudyUI.button(act,"重试",StudyUI.BLUE,StudyUI.BG);
+        retry.setOnClickListener(v->{
+            if(web==null||!host.isShowing())return;
+            loadError.setVisibility(View.GONE);web.setVisibility(View.INVISIBLE);
+            if(loading!=null)loading.setVisibility(View.VISIBLE);
+            web.reload();
+        });
+        loadError.addView(retry);
         loadError.setVisibility(View.GONE);
         loadError.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         web.setWebViewClient(new WebViewClient() {
@@ -132,6 +162,7 @@ public class MathToolView {
 
             @Override
             public void onPageFinished(WebView v, String u) {
+                if(v!=web)return;
                 if (loading != null) loading.setVisibility(View.GONE);
                 if (loadError.getVisibility() == View.VISIBLE) return;
                 v.evaluateJavascript("showTab(" + initialTab + ")", null);
@@ -141,7 +172,7 @@ public class MathToolView {
             @Override
             public void onReceivedError(WebView v, WebResourceRequest req,
                                         android.webkit.WebResourceError error) {
-                if (req == null || !req.isForMainFrame()) return;
+                if(v!=web||req==null||!req.isForMainFrame())return;
                 if (loading != null) loading.setVisibility(View.GONE);
                 v.setVisibility(View.GONE);
                 loadError.setVisibility(View.VISIBLE);
@@ -151,20 +182,27 @@ public class MathToolView {
         web.setVisibility(View.INVISIBLE);
         box.addView(web, new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        box.addView(loadError, new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        android.widget.ProgressBar spinner = new android.widget.ProgressBar(act);
-        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.MINT));
-        loading = spinner;
-        box.addView(loading, new android.widget.FrameLayout.LayoutParams(
-                dp(36), dp(36), Gravity.CENTER));
+        android.widget.FrameLayout.LayoutParams errorParams=new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER);
+        errorParams.setMargins(dp(20),dp(12),dp(20),dp(12));
+        box.addView(loadError,errorParams);
+        LinearLayout loader=StudyUI.hero(act,StudyUI.BLUE);loader.setGravity(Gravity.CENTER);
+        android.widget.ProgressBar spinner=new android.widget.ProgressBar(act);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(StudyUI.BLUE));
+        loader.addView(spinner,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView message=StudyUI.text(act,"正在准备数学工具…",13,StudyUI.SECONDARY,true);
+        message.setPadding(0,dp(12),0,0);loader.addView(message);
+        loading=loader;
+        box.addView(loading,new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER));
 
         WebView tool = web;
         dlg.setOnDismissListener(d -> {
             tool.stopLoading();
             tool.removeJavascriptInterface("MathHost");
             box.removeView(tool);
+            if(web==tool){web=null;loading=null;}
+            if(dlg==host)dlg=null;
             tool.destroy();
         });
         web.loadUrl(AssetBridge.MATH_ENTRY);

@@ -49,6 +49,8 @@ public class BoardView {
     private TextView tabDay, tabWeek, tvStatus, uploadBtn;
     private String range = "day";
     private boolean busy;
+    private long loadGeneration;
+    private String requestedRange = "";
     private boolean uploading;
 
     public BoardView(Activity a) {
@@ -69,6 +71,7 @@ public class BoardView {
 
     public void show() {
         if (dlg != null && dlg.isShowing()) { dlg.show(); return; }
+        busy = false;
         build();
         dlg.show();
         load();
@@ -82,6 +85,14 @@ public class BoardView {
         root.setBackgroundColor(C_BG);
 
         root.addView(StudyUI.header(act, "词汇塔排行", () -> dlg.dismiss()));
+        LinearLayout intro = StudyUI.hero(act, StudyUI.AMBER);
+        intro.addView(StudyUI.eyebrow(act, "远征榜 · 主动分享", C_AMBER));
+        intro.addView(StudyUI.text(act, "让每一次攀登有迹可循", 20, C_FG, true));
+        intro.addView(StudyUI.text(act, "只有点上传才会公开这份进度。", 13, C_FG2, false));
+        LinearLayout.LayoutParams banner = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        banner.setMargins(dp(18), dp(5), dp(18), dp(8));
+        root.addView(intro, banner);
 
         // 两个口径的切换
         LinearLayout tabs = new LinearLayout(act);
@@ -102,8 +113,16 @@ public class BoardView {
         tvStatus.setTextSize(13);
         tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_FG3);
-        tvStatus.setPadding(dp(18), dp(6), dp(18), dp(6));
-        root.addView(tvStatus);
+        tvStatus.setPadding(dp(8), dp(5), dp(8), dp(5));
+        LinearLayout statusRow = new LinearLayout(act);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        statusRow.setPadding(dp(10), 0, dp(18), dp(3));
+        statusRow.addView(tvStatus, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView refresh = StudyUI.button(act, "刷新", C_BG2, C_FG2);
+        refresh.setOnClickListener(v -> load());
+        statusRow.addView(refresh);
+        root.addView(statusRow);
 
         // ── 主动上传 ──
         //
@@ -126,6 +145,11 @@ public class BoardView {
         ubLp.bottomMargin = dp(6);
         uploadBtn.setLayoutParams(ubLp);
         uploadBtn.setOnClickListener(v -> doUpload());
+        uploadBtn.setFocusable(true);
+        if (uploading) {
+            uploadBtn.setText("正在上传…");
+            uploadBtn.setEnabled(false);
+        }
         root.addView(uploadBtn);
 
         ScrollView sc = new ScrollView(act);
@@ -147,10 +171,8 @@ public class BoardView {
     }
 
     private TextView tab(String s) {
-        TextView t = new TextView(act);
-        t.setText(s);
+        TextView t = StudyUI.button(act, s, C_BG2, C_FG2);
         t.setTextSize(14);
-        t.setGravity(Gravity.CENTER);
         t.setPadding(dp(10), dp(10), dp(10), dp(10));
         return t;
     }
@@ -197,6 +219,8 @@ public class BoardView {
         }
 
         uploading = true;
+        final Dialog uploadTarget = dlg;
+        uploadBtn.setEnabled(false);
         uploadBtn.setText("正在上传…");
         uploadBtn.setAlpha(0.6f);
         tvStatus.setTextColor(C_FG3);
@@ -213,8 +237,13 @@ public class BoardView {
             Api.R r = Api.postSnapshot(acc.token, floor, mapNo, gold, right, wrong, rev);
             act.runOnUiThread(() -> {
                 uploading = false;
+                uploadBtn.setEnabled(true);
                 uploadBtn.setText("↑ 上传我的进度");
                 uploadBtn.setAlpha(1f);
+                if (dlg == null || !dlg.isShowing()) {
+                    if (r.ok) st.markUploaded();
+                    return;
+                }
                 if (r.ok) {
                     st.markUploaded();
                     tvStatus.setTextColor(C_TEAL);
@@ -232,7 +261,7 @@ public class BoardView {
                     // 直接清掉本地作废的凭证并拉起登录框，登完自动继续上传。
                     tvStatus.setTextColor(C_RED);
                     tvStatus.setText("登录状态失效，正在重新登录…");
-                    askRelogin();
+                    if (dlg == uploadTarget) askRelogin();
                 } else if (r.code == 0) {
                     tvStatus.setTextColor(C_RED);
                     tvStatus.setText("连不上服务器，稍后再试");
@@ -265,20 +294,32 @@ public class BoardView {
     // ── 拉数据 ────────────────────────────────────────────
 
     private void load() {
-        if (busy) return;
+        if (busy && requestedRange.equals(range)) return;
         busy = true;
+        requestedRange = range;
+        final long request = ++loadGeneration;
+        final Dialog target = dlg;
         tvStatus.setTextColor(C_FG3);
         tvStatus.setText("正在加载…");
         final String want = range;
         new Thread(() -> {
             Api.R r = Api.gameBoard(want);
             act.runOnUiThread(() -> {
+                if (request != loadGeneration || target != dlg || !target.isShowing()) return;
                 busy = false;
-                if (!want.equals(range)) return;   // 用户切走了，别用旧数据覆盖
+                if (!want.equals(range)) { load(); return; }
                 if (!r.ok) {
                     tvStatus.setTextColor(C_RED);
                     tvStatus.setText(r.msg.isEmpty() ? "加载失败" : r.msg);
                     listBox.removeAllViews();
+                    LinearLayout retry = StudyUI.panel(act);
+                    retry.addView(StudyUI.text(act, "榜单暂未加载", 20, C_FG, true));
+                    retry.addView(StudyUI.text(act, "本地进度不受影响。网络恢复后可重试。",
+                            13, C_FG2, false));
+                    TextView again = StudyUI.button(act, "重新加载", StudyUI.RAISED, C_TEAL);
+                    again.setOnClickListener(v -> load());
+                    retry.addView(again);
+                    listBox.addView(retry);
                     return;
                 }
                 render(r.body);
@@ -288,8 +329,20 @@ public class BoardView {
 
     private void render(JSONObject body) {
         listBox.removeAllViews();
-        JSONArray arr = body.optJSONArray("board");
-        String day = body.optString("day", "");
+        GStore mine = new GStore(act);
+        LinearLayout personal = StudyUI.panel(act);
+        personal.addView(StudyUI.eyebrow(act, "我的远征 · 本机", C_TEAL));
+        LinearLayout metrics = new LinearLayout(act);
+        metrics.addView(metric("当前层", String.valueOf(mine.floorNo()), C_FG),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(metric("金币", String.valueOf(mine.gold()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(metric("答对", String.valueOf(mine.right()), C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        personal.addView(metrics);
+        listBox.addView(personal);
+        JSONArray arr = body == null ? null : body.optJSONArray("board");
+        String day = body == null ? "" : body.optString("day", "");
 
         if (arr == null || arr.length() == 0) {
             tvStatus.setTextColor(C_FG3);
@@ -321,6 +374,7 @@ public class BoardView {
                 + "　按到达层数排" + when);
 
         Account me = Account.load(act);
+        listBox.addView(StudyUI.eyebrow(act, "榜单 · " + arr.length() + " 人", C_AMBER));
         for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) continue;
@@ -328,6 +382,14 @@ public class BoardView {
             boolean isMe = me.loggedIn() && me.username.equals(name);
             listBox.addView(row(i + 1, name, o, isMe));
         }
+    }
+
+    private LinearLayout metric(String label, String number, int tint) {
+        LinearLayout col = new LinearLayout(act);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(StudyUI.text(act, label, 12, C_FG2, false));
+        col.addView(StudyUI.text(act, number, 23, tint, true));
+        return col;
     }
 
     private View row(int rank, String name, JSONObject o, boolean isMe) {
@@ -338,7 +400,8 @@ public class BoardView {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(round(isMe ? StudyUI.RAISED : C_BG2, 12));
+        row.setBackground(StudyUI.round(act, isMe ? StudyUI.RAISED : C_BG2,
+                16, isMe ? C_TEAL : StudyUI.LINE));
         row.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -349,6 +412,8 @@ public class BoardView {
         TextView rk = new TextView(act);
         rk.setText(String.valueOf(rank));
         rk.setTextSize(15);
+        rk.setMinHeight(dp(36));
+        rk.setBackground(StudyUI.round(act, StudyUI.RAISED, 10, StudyUI.LINE));
         rk.setGravity(Gravity.CENTER);
         rk.setTypeface(Typeface.DEFAULT_BOLD);
         rk.setTextColor(rank == 1 ? C_AMBER : rank == 2 ? C_FG2 : rank == 3 ? StudyUI.PEACH : C_FG3);
@@ -402,8 +467,11 @@ public class BoardView {
         sub.setPadding(0, dp(2), 0, 0);
         mid.addView(sub);
 
-        row.addView(mid, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        midLp.leftMargin = dp(8);
+        midLp.rightMargin = dp(8);
+        row.addView(mid, midLp);
 
         // 主数字 = 今日通关节点数（排序主键，得让它最醒目）
         TextView sc = new TextView(act);
@@ -411,8 +479,15 @@ public class BoardView {
         sc.setTextSize(17);
         sc.setTypeface(Typeface.DEFAULT_BOLD);
         sc.setTextColor(isMe ? C_TEAL : C_FG);
-        row.addView(sc);
-
+        LinearLayout score = new LinearLayout(act);
+        score.setOrientation(LinearLayout.VERTICAL);
+        score.setGravity(Gravity.END);
+        score.addView(sc);
+        TextView unit = StudyUI.text(act, "节点", 10, C_FG3, false);
+        score.addView(unit);
+        row.addView(score);
+        row.setContentDescription("第 " + rank + " 名，" + name + "，节点 " + nodes
+                + "，第 " + (floor + 1) + " 层，金币 " + gold + "，正确率 " + rate + "%");
         return row;
     }
 }
