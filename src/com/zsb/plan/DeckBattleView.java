@@ -974,7 +974,7 @@ public final class DeckBattleView extends LinearLayout {
         LayoutParams footer=new LayoutParams(-1,-2);footer.topMargin=dp(9);
         panel.addView(button("关闭",0xFF263D48,StudyUI.TEXT,()->{if(openDialog!=null)openDialog.dismiss();}),footer);
         AlertDialog dialog=new AlertDialog.Builder(c,android.R.style.Theme_Material_Dialog_Alert)
-                .setView(panel,0,0,0,0).create();
+                .setView(panel).create();
         showDialog(dialog);
         android.view.Window window=dialog.getWindow();
         if(window!=null){
