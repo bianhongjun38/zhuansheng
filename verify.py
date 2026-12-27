@@ -181,6 +181,52 @@ def main():
     os.makedirs(GSIM, exist_ok=True)
     all_src = [os.path.join(SRC, f) for f in sorted(os.listdir(SRC))
                if f.endswith(".java")]
+    # The real native UI now uses R.style.AppTheme. The JVM harness compiles
+    # all application source (including UI classes), so generate the same
+    # resource-symbol class aapt2 generates for the real Android build. Do not
+    # handwrite resource identifiers or substitute an invented R stub.
+    g_resources = os.path.join(PROJ, "build", "gsim_resources")
+    shutil.rmtree(g_resources, ignore_errors=True)
+    g_compiled = os.path.join(g_resources, "compiled")
+    g_gen = os.path.join(g_resources, "gen")
+    os.makedirs(g_compiled, exist_ok=True)
+    os.makedirs(g_gen, exist_ok=True)
+    res_root = os.path.join(PROJ, "res")
+    res_files = [os.path.join(res_root, directory, name)
+                 for directory in sorted(os.listdir(res_root))
+                 if os.path.isdir(os.path.join(res_root, directory))
+                 for name in sorted(os.listdir(os.path.join(res_root, directory)))
+                 if os.path.isfile(os.path.join(res_root, directory, name))]
+    rc, out = run([B.AAPT2, "compile", "-o", g_compiled] + res_files)
+    if not check("词汇塔：真实 Android 资源编译", rc == 0 and bool(res_files),
+                 "" if rc == 0 else out[-500:]):
+        return summary()
+    flats = [os.path.join(root, name) for root, _dirs, files in os.walk(g_compiled)
+             for name in sorted(files) if name.endswith(".flat")]
+    manifest = os.path.join(PROJ, "AndroidManifest.xml")
+    resource_link_flags = []
+    if preview:
+        # Use the exact preview-manifest conversion and Java package override
+        # used by build_preview.py. This creates an unsigned resource-only
+        # intermediate in the ignored test directory, not a deliverable APK.
+        from build_preview import preview_manifest
+        manifest = os.path.join(g_resources, "AndroidManifest.xml")
+        preview_manifest(manifest)
+        resource_link_flags = ["--custom-package", "com.zsb.plan", "--debug-mode"]
+    resource_version = json.load(open(os.path.join(PROJ, "version.json"), encoding="utf-8"))
+    argv = [B.AAPT2, "link"] + resource_link_flags + [
+        "-o", os.path.join(g_resources, "resource-symbols.apk"), "-I", PLATFORM,
+        "--manifest", manifest, "--java", g_gen,
+        "--min-sdk-version", "23", "--target-sdk-version", "34",
+        "--version-code", str(resource_version["versionCode"]),
+        "--version-name", resource_version["versionName"], "--auto-add-overlay"] + flats
+    rc, out = run(argv)
+    rjava = os.path.join(g_gen, "com", "zsb", "plan", "R.java")
+    if not check("词汇塔：链接真实资源并生成 R.java",
+                 rc == 0 and bool(flats) and os.path.isfile(rjava) and os.path.getsize(rjava) > 0,
+                 "" if rc == 0 else out[-500:]):
+        return summary()
+    all_src.append(rjava)
     gsrc = os.path.join(PROJ, "test", "game")
     stub_src = []
     for root, _dirs, files in os.walk(os.path.join(gsrc, "android")):
