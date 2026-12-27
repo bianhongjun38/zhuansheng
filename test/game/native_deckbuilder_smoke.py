@@ -950,27 +950,27 @@ class Smoke(ui.Smoke):
         picker=self.exact(root,"选择日期")
         if picker is not None:
             self.tap_node(picker,"date picker")
-            def date_button(tree,negative):
-                expected=("cancel","取消") if negative else ("ok","确定","确认")
-                resource="button2" if negative else "button1"
+            def date_panel(tree):
+                return self.best(tree,lambda v:v=="原生弹层 · 选择日期")
+            def date_button(tree,label):
+                panel=date_panel(tree)
+                if panel is None:return None
+                L,T,R,B=ui.bounds(panel)
                 return next((n for n in self.nodes(tree)
                              if n.get("enabled","true")!="false" and
-                             (n.get("resource-id","").endswith("/"+resource) or
-                              any(v.strip().lower() in expected for v in ui.labels(n)))
-                             and n.get("clickable")=="true"),None)
-            root=self.wait(lambda r:date_button(r,True) is not None and date_button(r,False) is not None,
-                           "actual Android date picker controls")
-            check(any(n.get("class","").endswith("DatePicker") or
-                      "date_picker" in n.get("resource-id","").lower() or
-                      "datepicker" in n.get("resource-id","").lower()
-                      for n in self.nodes(root)) or
-                  self.best(root,lambda v:re.match(r"^(\d{4}|[A-Za-z]+\s+\d{4})$",v) is not None) is not None,
-                  "Date picker visible calendar unavailable")
+                             n.get("clickable")=="true" and label in ui.labels(n)
+                             and (lambda b:b[0]>=L and b[1]>=T and b[2]<=R and b[3]<=B)(ui.bounds(n))),None)
+            root=self.wait(lambda r:date_panel(r) is not None and
+                           date_button(r,"取消") is not None and date_button(r,"确定") is not None,
+                           "actual custom date picker controls")
+            check(self.best(root,lambda v:re.fullmatch(r"\d{4}\s*年\s*\d+\s*月",v) is not None) is not None
+                  and self.best(root,lambda v:re.fullmatch(r"\d{4}-\d{2}-\d{2}，(?:今日|学习日|已确认)",v) is not None) is not None,
+                  "Custom date picker does not expose actual calendar and study date")
             self.capture("date-picker")
-            self.tap_node(date_button(root,True),"cancel actual system-localized date picker")
-            root=self.wait(lambda r:self.exact(r,"今日") is not None and date_button(r,True) is None,
-                           "calendar dismissed to today")
-            self.step("native calendar opens and locale-safe cancel returns to today")
+            self.tap_node(date_button(root,"取消"),"cancel actual custom date picker")
+            root=self.wait(lambda r:self.exact(r,"今日") is not None and date_panel(r) is None,
+                           "custom calendar dismissed to today")
+            self.step("native custom calendar opens populated and cancel returns to today")
         else:
             self.result["limitations"].append("Date-picker button not present for guest's current plan date; historical plan selection tested separately.")
 

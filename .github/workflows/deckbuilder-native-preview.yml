@@ -1,20 +1,20 @@
-name: Deckbuilder native full preview
+name: Atlas native full preview
 
 on:
   push:
     branches:
-      - redesign/deckbuilder-native
+      - redesign/atlas-native
 
 permissions:
   contents: read
 
 concurrency:
-  group: deckbuilder-native-preview
+  group: atlas-native-preview
   cancel-in-progress: true
 
 jobs:
   preview:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/redesign/deckbuilder-native' && github.event.deleted != true
+    if: github.event_name == 'push' && github.ref == 'refs/heads/redesign/atlas-native' && github.event.deleted != true
     name: Hosted full Android preview and all regression tests
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_ACTIONS" = true
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$GITHUB_REF" = refs/heads/redesign/atlas-native
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           if [ -n "$(git ls-files -- assets/atlas keystore tmp/preview '*.keystore' '*.jks' '*.p12' '*.pfx')" ]; then
             echo "::error::Private preview input or signing material must not be tracked."
@@ -76,7 +76,7 @@ jobs:
       - name: Prepare pinned previously public full Atlas resources
         run: |
           set -euo pipefail
-          input="$RUNNER_TEMP/deckbuilder-native-input"
+          input="$RUNNER_TEMP/atlas-native-input"
           mkdir -p "$input"
           curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
             https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.59/zhuansheng-v1.5.59.apk \
@@ -88,9 +88,12 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          input="$RUNNER_TEMP/deckbuilder-native-input"
-          delivery="$RUNNER_TEMP/deckbuilder-native-delivery"
+          input="$RUNNER_TEMP/atlas-native-input"
+          delivery="$RUNNER_TEMP/atlas-native-delivery"
           mkdir -p "$delivery"
+          # Static app-owned business dialog factory guard; actual visual
+          # acceptance remains an independent hosted device lane.
+          python3 test/atlas_native_dialog_audit.py --report "$delivery/modal-source-report.json"
           # Pin the existing desktop regression runner's org.json dependency.
           curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
             https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar --output /tmp/json-20240303.jar
@@ -114,17 +117,32 @@ jobs:
           {
             printf 'Source commit: %s\nVersion: %s\nPackage: com.zsb.plan.preview\n' "$GITHUB_SHA" "$version"
             printf 'Build: GitHub-hosted Ubuntu; independent preview debug signature (per-run)\n'
-            printf 'Scope: complete native regression suite and full static APK/Atlas verification; separate hosted device lanes exercise real UI.\n'
+            printf 'Scope: complete native regression suite, full static APK/Atlas verification and source modal factory audit; three hosted device lanes exercise actual UI.\n'
             printf 'Offline resources: exact previously-public v1.5.59 atlas and three pinned Git-tracked textbook PDFs; no new raw external asset or production signing material.\n'
             printf 'Limit: this is an isolated preview, not the official app or an update APK.\n'
           } > "$delivery/BUILD-INFO.txt"
           python3 - "$delivery" "$(basename "$apk")" "$digest" <<'GATE'
           import json, os, pathlib, re, sys
           p = pathlib.Path(sys.argv[1]); apk = sys.argv[2]; digest = sys.argv[3]
-          expected = {apk, "SHA256SUMS.txt", "BUILD-INFO.txt", "verify-all.log", "verify-preview.log", "preview-report.json"}
+          expected = {apk, "SHA256SUMS.txt", "BUILD-INFO.txt", "verify-all.log", "verify-preview.log", "preview-report.json", "modal-source-report.json"}
           entries = list(p.iterdir())
           if {x.name for x in entries} != expected or any(x.is_symlink() or not x.is_file() or x.stat().st_size == 0 for x in entries):
               raise SystemExit("Unexpected preview artifact member; upload blocked.")
+          modal = json.loads((p / "modal-source-report.json").read_text(encoding="utf-8"))
+          assert modal["schema"] == 1 and modal["status"] == "verified" and modal["source_commit"] == os.environ["GITHUB_SHA"]
+          assert modal["java_files"] >= 50 and modal["xml_files"] > 0 and modal["self_tests"] >= 17 and not modal["violations"]
+          assert modal["dialog_factories"] == ["src/com/zsb/plan/AtlasDialog.java", "src/com/zsb/plan/StudyUI.java"]
+          assert len(modal["palette_contrast"]) == 45 and modal["palette_min_ratio"] >= 4.5
+          assert all(row["threshold"] == 4.5 and row["ratio"] >= 4.5 for row in modal["palette_contrast"])
+          assert [x["path"] for x in modal["direct_platform_dialog_sites"]] == ["src/com/zsb/plan/StudyUI.java"]
+          assert [x["path"] for x in modal["platform_dialog_subclasses"]] == ["src/com/zsb/plan/AtlasDialog.java"]
+          web = modal["web_dialog_boundary"]
+          expected_web = {"src/com/zsb/plan/AtlasView.java": True, "src/com/zsb/plan/MathToolView.java": True, "src/com/zsb/plan/ZiweiView.java": True, "src/com/zsb/plan/AtlasStats.java": False}
+          assert len(web["attach_sites"]) == 4 and {row["path"]: row["interactive"] for row in web["attach_sites"]} == expected_web
+          assert sorted(row["path"] for row in web["creation_sites"]) == sorted(expected_web)
+          assert [row["path"] for row in web["client_setters"]] == ["src/com/zsb/plan/AtlasChrome.java"]
+          assert len(web["javascript_dialog_handlers"]) == 4 and {row["handler"] for row in web["javascript_dialog_handlers"]} == {"onJsAlert", "onJsConfirm", "onJsPrompt", "onJsBeforeUnload"}
+          assert web["hidden_noninteractive_cancel_static_guard"] and web["one_shot_result_static_guard"]
           r = json.loads((p / "preview-report.json").read_text(encoding="utf-8"))
           assert r["source_commit"] == os.environ["GITHUB_SHA"] and r["apk_sha256"] == digest and r["apk_bytes"] == (p / apk).stat().st_size
           assert r["package"] == "com.zsb.plan.preview" and r["production_release"] is False and r["atlas_entries"] == 37640 and r["atlas_byte_for_byte_identical"]
@@ -153,27 +171,28 @@ jobs:
             cat "$delivery/preview-report.json"
             echo
             grep -E '^  .*([0-9]+ .*/ 0|[0-9]+ .*0 .*|[0-9]+.*0)' "$delivery/verify-all.log" | tail -30 || true
-            echo 'Exact same APK is used by both independent offline device lanes.'
+            cat "$delivery/modal-source-report.json"
+            echo 'Exact same APK is used by three independent offline device lanes: deck, native, modal.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload only verified full preview and regression evidence
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: deckbuilder-native-full-preview-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/deckbuilder-native-delivery/
+          name: atlas-native-full-preview-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlas-native-delivery/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
 
   ui-smoke:
     needs: preview
-    if: github.ref == 'refs/heads/redesign/deckbuilder-native' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/redesign/atlas-native' && github.event_name == 'push'
     name: Hosted Android 34 ${{ matrix.lane }} acceptance
     strategy:
       fail-fast: false
       matrix:
-        lane: [deck, native]
+        lane: [deck, native, modal]
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     defaults:
@@ -195,7 +214,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.preview.outputs.apk_artifact_id }}
-          path: ${{ runner.temp }}/deckbuilder-native-ui-input/
+          path: ${{ runner.temp }}/atlas-native-ui-input/
           merge-multiple: true
 
       - name: Check exact full APK, source commit and atlas proof
@@ -206,12 +225,12 @@ jobs:
           set -euo pipefail
           test "$GITHUB_ACTIONS" = true
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$GITHUB_REF" = refs/heads/redesign/atlas-native
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           version="$(python3 -c 'import json; print(json.load(open("version.json", encoding="utf-8"))["versionName"])')"
           [[ "$version" =~ ^[0-9]+(\.[0-9]+){2}$ ]]
           apk_name="zhuansheng-preview-v$version.apk"
-          input="$RUNNER_TEMP/deckbuilder-native-ui-input"
+          input="$RUNNER_TEMP/atlas-native-ui-input"
           cd "$input"
           mapfile -t sums < SHA256SUMS.txt
           test "${#sums[@]}" -eq 1
@@ -224,6 +243,9 @@ jobs:
           test "$digest" = "$BUILT_SHA256"
           python3 - "$apk_name" "$digest" <<'META'
           import json, os, pathlib, sys
+          modal = json.load(open("modal-source-report.json", encoding="utf-8"))
+          assert modal["schema"] == 1 and modal["status"] == "verified" and modal["source_commit"] == os.environ["GITHUB_SHA"] and not modal["violations"]
+          assert len(modal["palette_contrast"]) == 45 and modal["palette_min_ratio"] >= 4.5
           r = json.load(open("preview-report.json", encoding="utf-8"))
           assert r["status"] == "verified" and r["source_commit"] == os.environ["GITHUB_SHA"]
           assert r["apk_sha256"] == sys.argv[2] and r["apk_bytes"] == pathlib.Path(sys.argv[1]).stat().st_size
@@ -255,7 +277,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_ACTIONS" = true
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$GITHUB_REF" = refs/heads/redesign/atlas-native
           test -c /dev/kvm || { echo "::error::Hosted runner has no KVM; UI smoke not verified"; exit 2; }
           # Only this disposable GitHub VM is changed; no host PC or release assets.
           sudo chmod 0666 /dev/kvm
@@ -311,9 +333,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$GITHUB_REF" = refs/heads/redesign/atlas-native
           case "$LANE" in deck|native) ;; *) exit 2 ;; esac
-          out="$RUNNER_TEMP/deckbuilder-native-ui-evidence"
+          out="$RUNNER_TEMP/atlas-native-ui-evidence"
           mkdir -p "$out"
           sdk="$ANDROID_SDK_ROOT"
           serial=emulator-5554
@@ -322,7 +344,7 @@ jobs:
           manager="$(command -v avdmanager || true)"
           manager="${manager:-$sdk/cmdline-tools/latest/bin/avdmanager}"
           log="$RUNNER_TEMP/deckbuilder-emulator-private.log"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/deckbuilder-native-avd"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/atlas-native-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           pid=""
           phase=avd-create
@@ -368,9 +390,9 @@ jobs:
           available_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR == 2 {print $4}')"
           test "$available_kib" -ge 6291456 || { echo "::error::Insufficient free space for a fresh emulator"; exit 2; }
 
-          printf 'no\n' | "$manager" create avd --force --name deckbuilder-native-ci \
+          printf 'no\n' | "$manager" create avd --force --name atlas-native-ci \
             --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
-          config="$ANDROID_AVD_HOME/deckbuilder-native-ci.avd/config.ini"
+          config="$ANDROID_AVD_HOME/atlas-native-ci.avd/config.ini"
           test -f "$config"
           # Set hardware sizing through the AVD config, not ambiguous emulator
           # CLI flags. Four GiB accommodates the full offline atlas APK.
@@ -393,7 +415,7 @@ jobs:
           # Android's current emulator documentation deprecates
           # swiftshader_indirect; the supported software mode selects an
           # appropriate host-independent renderer while KVM accelerates the CPU.
-          "$emulator" -avd deckbuilder-native-ci -port 5554 -no-window -noaudio -no-boot-anim \
+          "$emulator" -avd atlas-native-ci -port 5554 -no-window -noaudio -no-boot-anim \
             -no-snapshot -accel on -gpu software -camera-back none -camera-front none \
             > "$log" 2>&1 &
           pid=$!
@@ -478,7 +500,11 @@ jobs:
           # 2 infrastructure, 3 explicitly partial evidence. Preserve other lane.
           phase=ui-script
           set +e
-          /usr/bin/python3 test/game/native_deckbuilder_smoke.py --serial "$serial" --out "$out" --lane "$LANE" --apk "$VERIFIED_APK"
+          if [ "$LANE" = modal ]; then
+            /usr/bin/python3 test/game/native_modal_smoke.py --serial "$serial" --out "$out" --apk "$VERIFIED_APK"
+          else
+            /usr/bin/python3 test/game/native_deckbuilder_smoke.py --serial "$serial" --out "$out" --lane "$LANE" --apk "$VERIFIED_APK"
+          fi
           rc=$?
           set -e
           printf 'script_exit=%s\n' "$rc" >> "$GITHUB_OUTPUT"
@@ -497,12 +523,12 @@ jobs:
           INFRA_PHASE: ${{ steps.smoke.outputs.infra_phase }}
         run: |
           set -euo pipefail
-          out="$RUNNER_TEMP/deckbuilder-native-ui-evidence"
+          out="$RUNNER_TEMP/atlas-native-ui-evidence"
           mkdir -p "$out"
-          python3 - "$out" <<'GATE'
+          /usr/bin/python3 - "$out" <<'GATE'
           import hashlib, json, math, os, pathlib, re, struct, subprocess, sys
           p = pathlib.Path(sys.argv[1]); lane = os.environ["LANE"]
-          assert lane in ("deck", "native")
+          assert lane in ("deck", "native", "modal")
           status = {"schema": 1, "lane": lane, "source_commit": os.environ["GITHUB_SHA"],
                     "apk_sha256": os.environ.get("APK_SHA256") or None,
                     "artifact_check": os.environ.get("APK_OUTCOME"),
@@ -571,11 +597,90 @@ jobs:
                                        "duration_seconds": duration, "width": 720, "height": 1280}
               else:
                   raise SystemExit("Unexpected lane evidence member; upload blocked.")
-          max_images = 24 if lane == "deck" else 28
+          max_images = {"deck": 24, "native": 28, "modal": 40}[lane]
           if len(images) > max_images or len(report["screenshots"]) != len(set(report["screenshots"])) or set(report["screenshots"]) != set(images):
               raise SystemExit("Screenshot cap or report mismatch; upload blocked.")
           if code == "0" and not images:
               raise SystemExit("Passing lane has no actual screen evidence")
+          if code == "0":
+              checks = report["offline_checks"]
+              assert isinstance(checks, list) and len(checks) >= len(report["steps"])
+              assert all(c["verified"] is True and c["airplane"] == "1" and c["wifi"] in ("0", "null") and c["mobile"] in ("0", "null") and c["default_network"] == "absent" for c in checks)
+          if lane == "modal":
+              # Actual per-screen proof, not a generic script success or
+              # source-only theme claim. Inaccessible conditional flows are
+              # recorded separately as limitations, never marked visited.
+              metrics = report.get("visual_metrics", [])
+              assert isinstance(metrics, list) and len(metrics) <= max_images
+              seen = set(); measured_files = set()
+              def luminance(rgb):
+                  s = [v / 255.0 for v in rgb]
+                  channels = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in s]
+                  return sum(v*w for v,w in zip(channels, (.2126,.7152,.0722)))
+              required = {"date-picker", "tool-picker", "day-complete", "day-revoke", "backup-export", "backup-import", "backup-invalid", "progress-reset",
+                          "book-page-jump", "book-invalid-page", "deck-end-turn", "draw-pile", "discard-pile", "exhaust-pile", "power-pile", "battle-log", "deck-restart",
+                          "optional-study", "optional-study-result", "atlas-reset-confirm", "large-font-import", "large-font-date", "large-font-end-turn"}
+              for metric in metrics:
+                  case = metric["case_id"]; name = metric["file"]
+                  assert isinstance(case, str) and re.fullmatch(r"[a-z0-9-]{1,64}", case) and case not in seen
+                  assert name in images and name not in measured_files and metric["sha256"] == images[name]
+                  seen.add(case); measured_files.add(name)
+                  assert type(metric["stock_neutral_gray"]) is bool and type(metric["title_visible"]) is bool
+                  assert isinstance(metric["surface_tone"], str) and len(metric["surface_tone"]) <= 40 and len(metric["surface_rgb"]) == 3
+                  if code == "0":
+                      assert metric["stock_neutral_gray"] is False and metric["title_visible"] is True and metric["surface_tone"] in ("paper", "dark-tinted")
+                  assert all(type(v) is int and 0 <= v <= 255 for v in metric["surface_rgb"])
+                  dw, dh = image_dims[name]; density = metric["density_dpi"]; fs = metric["font_scale"]
+                  assert type(density) is int and 160 <= density <= 800 and math.isfinite(float(fs)) and 0.8 <= fs <= 2.0
+                  l, t, r, b = metric["panel_bounds"]
+                  assert all(type(v) is int for v in (l,t,r,b)) and 0 <= l < r <= dw and 0 <= t < b <= dh
+                  from PIL import Image, ImageChops
+                  screen = Image.open(p / name).convert("RGB")
+                  assert screen.size == (dw,dh)
+                  surface = tuple(metric["surface_rgb"])
+                  if code == "0":
+                      # Confirm the reported panel color is an actual flat
+                      # color present in the captured panel; reject neutral
+                      # dark/mid-gray stock surfaces independently.
+                      crop = screen.crop((l,t,r,b))
+                      diff = ImageChops.difference(crop, Image.new("RGB", crop.size, surface))
+                      rr, gg, bb = diff.split()
+                      combined = ImageChops.lighter(ImageChops.lighter(rr,gg),bb)
+                      assert combined.histogram()[0] >= 64 and (max(surface)-min(surface)>3 or max(surface)>=230)
+                  assert isinstance(metric["actions"], list) and len(metric["actions"]) <= 20
+                  if code == "0":
+                      assert metric["actions"]
+                  for action in metric["actions"]:
+                      assert isinstance(action["label"], str) and action["label"].strip() and type(action["inside_panel"]) is bool
+                      al, at, ar, ab = action["bounds"]
+                      assert all(type(v) is int for v in (al,at,ar,ab)) and 0 <= al < ar <= dw and 0 <= at < ab <= dh
+                      if code == "0":
+                          assert action["inside_panel"] is True and l <= al < ar <= r and t <= at < ab <= b
+                      assert abs(float(action["width_dp"]) - (ar-al)*160/density) <= 1.0 and abs(float(action["height_dp"]) - (ab-at)*160/density) <= 1.0
+                      sample = action.get("contrast_sample")
+                      if code == "0":
+                          # At most half a dp tolerance for Android's integer
+                          # pixel rounding around the intended 48dp target.
+                          assert (ar-al)*160/density >= 47.5 and (ab-at)*160/density >= 47.5
+                          assert sample is not None, "Passing modal action missing actual contrast pixel pair"
+                      if sample is not None:
+                          assert sample["method"] == "dominant-flat-fill-vs-high-contrast-coherent-ink"
+                          values = []
+                          for label in ("foreground", "background"):
+                              x,y = sample[label+"_xy"]; rgb = tuple(sample[label+"_rgb"])
+                              assert type(x) is int and type(y) is int and al <= x < ar and at <= y < ab
+                              assert len(rgb) == 3 and all(type(v) is int and 0 <= v <= 255 for v in rgb)
+                              assert screen.getpixel((x,y)) == rgb, "Reported contrast pixel differs from the actual captured screenshot"
+                              values.append(luminance(rgb))
+                          low, high = sorted(values); measured = (high+.05)/(low+.05)
+                          assert math.isfinite(float(sample["ratio"])) and abs(float(sample["ratio"]) - measured) <= .03
+                          if code == "0":
+                              assert measured >= 4.5, "Sampled action text contrast below 4.5:1"
+                  if code == "0" and case.startswith("large-font-"):
+                      assert 385 <= dw*160/density <= 395 and 1.25 <= fs <= 1.35
+              if code == "0":
+                  assert required.issubset(seen), "Missing required actual business modal screenshot measurements"
+                  assert isinstance(report["limitations"], list), "Unreachable conditional scopes must be explicit"
           observed_videos = set(); frame_files = set()
           for burst in report.get("motion_evidence", []):
               event = burst.get("event"); frames = burst.get("frames", [])
@@ -629,8 +734,8 @@ jobs:
         if: always() && !cancelled() && steps.evidence.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: deckbuilder-native-${{ matrix.lane }}-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/deckbuilder-native-ui-evidence/
+          name: atlas-native-${{ matrix.lane }}-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/atlas-native-ui-evidence/
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
