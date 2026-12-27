@@ -25,7 +25,7 @@ public class FormulaView extends View {
     private final Paint scaled = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private float textSizeSp = 17f;
-    private int color = 0xFFE8EAF0;
+    private int color = StudyUI.TEXT;
 
     private final FormulaLayout.Metrics metrics = new FormulaLayout.Metrics() {
         public float width(String text, float scale) {

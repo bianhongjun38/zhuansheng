@@ -6,6 +6,8 @@ import java.net.URL;
 import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
@@ -14,8 +16,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.text.SpannableString;
 import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -54,13 +55,13 @@ import java.util.Map;
  */
 public class BookView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_PURPLE = 0xFF7C6CF0;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_PURPLE = StudyUI.MINT;
     private static final int C_SEPIA = 0xFFF2E9D8;
     private static final int C_SEPIA_FG = 0xFF2A2418;
 
@@ -82,6 +83,7 @@ public class BookView {
     private TextView pageLabel;
     private ImageView img;
     private ScrollView scroller;
+    private ScrollView imageScroller;
     private FrameLayout stage;
     private TextView modeBtn;
     private TextView sizeBtn;
@@ -94,7 +96,6 @@ public class BookView {
     private Bitmap bmp;
     private boolean rendering = false;
     private int pendingRender = -1;
-    private String bookTitle = "";
 
     public BookView(Activity a) {
         this.act = a;
@@ -102,7 +103,6 @@ public class BookView {
 
     /** 打开某本书某页（PDF 物理页，从 1 开始）。 */
     public void open(final String bookId, final String title, final int pdfPage) {
-        this.bookTitle = title;
         this.curBookId = bookId;
         // 每本书从文字模式开始。不重置的话，上一本停在「原图」时
         // imageMode 仍是 true，而 buildDialog 把 img 设成 GONE、
@@ -171,60 +171,28 @@ public class BookView {
 
     // ── 界面 ───────────────────────────────────────────────
     private void buildDialog(String title) {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // 顶栏
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(8), dp(7), dp(8), dp(7));
-        top.setBackgroundColor(C_BG2);
+        root.addView(StudyUI.header(act, title, this::dismiss));
 
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(17);
-        close.setTextColor(C_FG2);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(dp(11), dp(5), dp(11), dp(5));
-        close.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { dismiss(); }
-        });
-        top.addView(close);
+        LinearLayout tools = new LinearLayout(act);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(12), 0, dp(12), dp(8));
 
-        TextView t = new TextView(act);
-        t.setText(title);
-        t.setTextColor(C_FG);
-        t.setTextSize(13.5f);
-        t.setSingleLine(true);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        t.setLayoutParams(tlp);
-        top.addView(t);
+        pageLabel = StudyUI.text(act, "", 13, C_FG2, false);
+        pageLabel.setPadding(dp(4), 0, dp(4), 0);
+        pageLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        tools.addView(pageLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        modeBtn = miniBtn("原图", new Runnable() {
-            public void run() { switchMode(); }
-        });
-        top.addView(modeBtn);
-
-        sizeBtn = miniBtn("A", new Runnable() {
-            public void run() { cycleFont(); }
-        });
-        top.addView(sizeBtn);
-
-        root.addView(top);
-
-        // 页码
-        pageLabel = new TextView(act);
-        pageLabel.setTextColor(C_FG3);
-        pageLabel.setTextSize(11.5f);
-        pageLabel.setGravity(Gravity.CENTER);
-        pageLabel.setPadding(0, dp(5), 0, dp(5));
-        pageLabel.setBackgroundColor(C_BG2);
-        root.addView(pageLabel);
+        modeBtn = miniBtn("看原图", this::switchMode);
+        tools.addView(modeBtn);
+        sizeBtn = miniBtn("字号 " + Math.round(fontSize), this::cycleFont);
+        tools.addView(sizeBtn);
+        root.addView(tools);
 
         // 内容区
         stage = new FrameLayout(act);
@@ -240,36 +208,22 @@ public class BookView {
         body.setTextColor(C_FG2);
         body.setTextSize(fontSize);
         body.setLineSpacing(dp(6), 1f);
-        body.setPadding(dp(16), dp(14), dp(16), dp(40));
+        body.setPadding(dp(18), dp(10), dp(18), dp(32));
+        body.setTextIsSelectable(true);
         scroller.addView(body);
         stage.addView(scroller, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        imageScroller = new ScrollView(act);
+        imageScroller.setVisibility(View.GONE);
         img = new ImageView(act);
         img.setAdjustViewBounds(true);
         img.setScaleType(ImageView.ScaleType.FIT_START);
-        img.setVisibility(View.GONE);
-        stage.addView(img, new FrameLayout.LayoutParams(
+        img.setContentDescription("教材页面原图");
+        imageScroller.addView(img, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // 左右热区翻页
-        View left = new View(act);
-        left.setLayoutParams(new FrameLayout.LayoutParams(dp(58),
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        left.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { step(-1); }
-        });
-        stage.addView(left);
-
-        View right = new View(act);
-        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(dp(58),
-                ViewGroup.LayoutParams.MATCH_PARENT);
-        rlp.gravity = Gravity.END;
-        right.setLayoutParams(rlp);
-        right.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { step(1); }
-        });
-        stage.addView(right);
+        stage.addView(imageScroller, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         root.addView(stage);
 
@@ -277,14 +231,18 @@ public class BookView {
         LinearLayout bottom = new LinearLayout(act);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
-        bottom.setPadding(dp(8), dp(5), dp(8), dp(5));
+        bottom.setPadding(dp(12), dp(7), dp(12), dp(8));
         bottom.setBackgroundColor(C_BG2);
 
-        bottom.addView(miniBtn("‹", new Runnable() {
+        bottom.addView(miniBtn("上一页", new Runnable() {
             public void run() { step(-1); }
         }));
 
         seekBar = new SeekBar(act);
+        seekBar.setContentDescription("选择教材页码");
+        seekBar.setProgressTintList(android.content.res.ColorStateList.valueOf(StudyUI.MINT));
+        seekBar.setThumbTintList(android.content.res.ColorStateList.valueOf(StudyUI.MINT));
+        seekBar.setMinHeight(dp(48));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         blp.leftMargin = dp(6);
@@ -299,7 +257,7 @@ public class BookView {
         });
         bottom.addView(seekBar);
 
-        bottom.addView(miniBtn("›", new Runnable() {
+        bottom.addView(miniBtn("下一页", new Runnable() {
             public void run() { step(1); }
         }));
 
@@ -317,19 +275,8 @@ public class BookView {
     }
 
     private TextView miniBtn(String s, final Runnable r) {
-        TextView b = new TextView(act);
-        b.setText(s);
-        b.setTextSize(12.5f);
-        b.setTextColor(C_FG2);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(7));
-        g.setColor(C_BG3);
-        b.setBackground(g);
-        b.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) { r.run(); }
-        });
+        TextView b = StudyUI.button(act, s, C_BG3, C_FG);
+        b.setOnClickListener(v -> r.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = dp(4);
@@ -342,20 +289,19 @@ public class BookView {
         fontSize += 2;
         if (fontSize > 24) fontSize = 14;
         body.setTextSize(fontSize);
-        sizeBtn.setText(fontSize >= 22 ? "A+" : (fontSize <= 14 ? "A-" : "A"));
+        sizeBtn.setText("字号 " + Math.round(fontSize));
     }
 
     private void switchMode() {
         imageMode = !imageMode;
-        modeBtn.setText(imageMode ? "文字" : "原图");
+        modeBtn.setText(imageMode ? "看文字" : "看原图");
+        sizeBtn.setVisibility(imageMode ? View.GONE : View.VISIBLE);
         if (imageMode) {
             scroller.setVisibility(View.GONE);
-            img.setVisibility(View.VISIBLE);
+            imageScroller.setVisibility(View.VISIBLE);
             renderPdf(pageNow);
         } else {
-            // 切回文字模式必须**隐藏** img。img 加在 scroller 之后，
-            // 留着 VISIBLE 会整块盖在文字上面，用户看到的是原图压着文字。
-            img.setVisibility(View.GONE);
+            imageScroller.setVisibility(View.GONE);
             scroller.setVisibility(View.VISIBLE);
             showText(pageNow);
         }
@@ -371,6 +317,7 @@ public class BookView {
         pageNow = p;
         if (seekBar != null) seekBar.setProgress(p - 1);
         if (scrollTop && scroller != null) scroller.scrollTo(0, 0);
+        if (scrollTop && imageScroller != null) imageScroller.scrollTo(0, 0);
         if (imageMode) renderPdf(p);
         else showText(p);
     }
@@ -379,27 +326,43 @@ public class BookView {
         if (curPages == null || p < 1 || p > curPages.size()) return;
         String t = curPages.get(p - 1);
         if (t == null || t.trim().isEmpty()) {
-            body.setText("（本页无可提取文字，点右上「原图」查看）");
+            body.setText("（本页无可提取文字，点「看原图」查看）");
             body.setTextColor(C_FG3);
         } else {
             body.setTextColor(sepia ? C_SEPIA_FG : C_FG2);
             // 标题行（很短且不带标点）加粗放大，方便扫读
             body.setText(buildStyled(t));
         }
-        pageLabel.setText(bookTitle + "　·　第 " + pageNow + " / " + pageCount + " 页");
+        pageLabel.setText(pageText(pageNow));
     }
 
-    /** 把明显是标题的行加粗，提升扫读性。 */
+    /** 加粗章节标题与简短的编号小节，保留教材原有段落。 */
     private CharSequence buildStyled(String raw) {
-        String[] lines = raw.split("\n");
-        SpannableString ss = new SpannableString(raw);
-        return raw;  // 先保持纯文本，避免 span 偏移算错
+        SpannableString styled = new SpannableString(raw);
+        int start = 0;
+        for (String line : raw.split("\n", -1)) {
+            String text = line.trim();
+            int end = start + line.length();
+            if (!text.isEmpty() && text.length() <= 30
+                    && text.matches("^(第.{1,6}[章节]|[（(][0-9一二三四五六七八九十]+[）)]|[0-9]+[.、]).*")) {
+                styled.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            start = end + 1;
+        }
+        return styled;
     }
 
     // ── PDF 原图渲染 ───────────────────────────────────────
+    private String pageText(int page) {
+        return "第 " + page + " / " + pageCount + " 页";
+    }
+
     private void renderPdf(final int page) {
+        pageLabel.setText(pageText(page) + " · 正在加载原图");
+        img.setImageDrawable(null);
         if (rendering) { pendingRender = page; return; }
         rendering = true;
+        final Dialog requestDialog = dlg;
         new Thread(new Runnable() {
             public void run() {
                 Bitmap out = null;
@@ -410,11 +373,14 @@ public class BookView {
                         if (pgObj != null) { pgObj.close(); pgObj = null; }
                         pgObj = renderer.openPage(Math.max(0, page - 1));
                         int w = act.getResources().getDisplayMetrics().widthPixels;
-                        float ratio = pgObj.getHeight() / (float) pgObj.getWidth();
-                        int h = Math.max(1, Math.round(w * ratio));
+                        float scale = w / (float) pgObj.getWidth();
+                        int h = Math.max(1, Math.round(pgObj.getHeight() * scale));
                         out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                         out.eraseColor(Color.WHITE);
-                        pgObj.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        Matrix transform = new Matrix();
+                        transform.setScale(scale, scale);
+                        pgObj.render(out, new Rect(0, 0, w, h), transform,
+                                PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
                     }
                 } catch (Exception e) {
                     err = e.getClass().getSimpleName();
@@ -424,21 +390,29 @@ public class BookView {
                 ui.post(new Runnable() {
                     public void run() {
                         rendering = false;
-                        if (fe != null) {
-                            pageLabel.setText("原图渲染失败：" + fe);
-                        } else if (fb != null) {
-                            Bitmap old = bmp;
-                            bmp = fb;
-                            img.setImageBitmap(fb);
-                            if (old != null && !old.isRecycled()) old.recycle();
-                            pageLabel.setText(bookTitle + "　·　第 " + pageNow
-                                    + " / " + pageCount + " 页（原图）");
-                        }
-                        if (pendingRender > 0 && pendingRender != pageNow) {
-                            int nx = pendingRender;
+                        if (dlg != requestDialog || !imageMode) {
+                            if (fb != null) fb.recycle();
                             pendingRender = -1;
-                            renderPdf(nx);
+                            return;
                         }
+                        if (page == pageNow) {
+                            if (fe != null) {
+                                pageLabel.setText(pageText(page) + " · 无法显示原图");
+                            } else if (fb != null) {
+                                Bitmap old = bmp;
+                                bmp = fb;
+                                img.setImageBitmap(fb);
+                                img.setContentDescription(pageText(page) + "原图");
+                                if (old != null && !old.isRecycled()) old.recycle();
+                                pageLabel.setText(pageText(page) + " · 原图");
+                            }
+                        } else if (fb != null) {
+                            fb.recycle();
+                        }
+                        int queued = pendingRender;
+                        pendingRender = -1;
+                        if (queued > 0 && queued != page) renderPdf(queued);
+
                     }
                 });
             }

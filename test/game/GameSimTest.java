@@ -70,7 +70,9 @@ public class GameSimTest {
         ok(G.adverbs.size() == 25, "副词牌 25 张", "实际 " + G.adverbs.size());
         ok(G.specials.size() == 23, "特殊词 23 个", "实际 " + G.specials.size());
         ok(G.items.size() == 8, "道具 8 个", "实际 " + G.items.size());
-        ok(G.enemies.size() == 11, "敌人 11 个", "实际 " + G.enemies.size());
+        ok(G.enemies.size() == 12, "敌人 12 个", "实际 " + G.enemies.size());
+        ok(G.enemies.stream().anyMatch(e -> "mothman".equals(e.id) && "fog".equals(e.skill)),
+                "夜蛾与迷雾技能已载入");
         ok(G.handSize == 5 && G.baseDamage == 12 && G.playerHp == 80,
                 "balance 数值载入", "handSize=" + G.handSize + " baseDamage=" + G.baseDamage);
 
@@ -911,17 +913,8 @@ public class GameSimTest {
         ok(st.battleNode().isEmpty(), "resetRun 清进行中战斗");
         ok(st.curHp() == -1 && st.curMaxHp() == 0, "resetRun 清血量（回到满血口径）");
         ok(st.right() == 1 && st.wrong() == 1, "resetRun 保留累计答对/答错（设计如此）");
-        ok(!st.mapRaw().isEmpty(), "⚠ resetRun 不清地图（战败重开沿用旧地图的根因）",
-                "mapRaw=" + st.mapRaw());
-
-        // 验证战败重开的完整链路：resetRun 后 advanceStep 落点
-        // （GModeView.advanceStep 的等价逻辑）
-        String raw = st.mapRaw();
-        int rows = raw.isEmpty() ? 6 : raw.split("\\|", -1).length;
-        int curRow = 0;   // resetRun 移除了 curRow
-        int nextRow = curRow + 1;
-        ok(nextRow < rows, "战败重开后 advanceStep 落在旧地图第 2 行（而非新地图）",
-                "rows=" + rows + " nextRow=" + nextRow);
+        ok(st.mapRaw().isEmpty(), "resetRun 清除本局地图", "mapRaw=" + st.mapRaw());
+        ok(st.curRow() == 0 && st.curCol() == 0, "resetRun 回到地图起点");
     }
 
     // ── S8 文本处理 ──────────────────────────────────────

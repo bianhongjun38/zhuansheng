@@ -209,7 +209,24 @@ public class GBattle {
         G = g; rnd = r;
         if (g != null && store != null) g.storeRef = store;
         enemy = e;
-        enemyMaxHp = e == null ? 60 : e.hp;
+        // 技能在构造时定格：战斗中改 cards.json 也不影响这一场
+        enemySkill = e == null ? "" : e.skill;
+        // ── 层数缩放（单薄改造 ②）──────────────────────────
+        // 改造前：enemyMaxHp = e.hp，第 1 层和第 30 层的迷雾怪都是 60 血。
+        // 爬得越深，战斗反而越轻松（玩家等级/遗物在涨，敌人原地不动），
+        // 这是「塔很单薄」体感上最强的一条。
+        //
+        // 现在的口径：
+        //   · 血量每层 +12%，从第 1 层起算（layer 是 0-based，第 1 层 = 0）
+        //   · 攻击每层 +8%，比血量慢 —— 单纯堆攻击会让后期变成「谁先手谁赢」
+        //   · 两者都封顶，防止第 40 层出现四位数的怪（那是数值崩溃不是难度）
+        // enemyLayer 必须先定好：它同时决定血量和攻击的缩放倍数。
+        // 取 store.floorIndex()（全局层数），与 pickEnemy 用的是同一个口径。
+        // 用构造参数 store 而不是 g.storeRef：storeRef 是静态字段，
+        // 上一场战斗留下的值会在 store==null 时被误读成"当前层数"。
+        enemyLayer = store != null ? Math.max(0, store.floorIndex()) : 0;
+        int layer = e == null ? 0 : enemyLayer;
+        enemyMaxHp = scaleHp(e == null ? 60 : e.hp, layer);
         enemyHp = enemyMaxHp;
         enemyChargeNeed = e == null ? 1 : Math.max(1, e.charge);
         enemyCharge = 0;
@@ -237,6 +254,9 @@ public class GBattle {
         // 能量上限要在 startTurn 之前定好，否则第一回合拿到的还是旧上限。
         levelFloor = (g != null && g.storeRef != null) ? g.storeRef.floorIndex() : 0;
         energyMax = 3 + levelEnergyBonus();
+        // 锈蚀骑士：本场能量上限 −1。放在这里而不是 startTurn，
+        // 是因为 startTurn 会把 energy 重置成 energyMax —— 顺序反了会白锈。
+        applyRust();
         if (spInevitable) enemyChargeNeed = Math.max(1, enemyChargeNeed + 1);
         // relentless：充能更快（代价），换来每次答对 +3
         if (spRelentless) enemyChargeNeed = Math.max(1, enemyChargeNeed - 1);      // 把「买过的特殊词」翻译成本场规则开关
@@ -423,7 +443,12 @@ public class GBattle {
         adverbFreeLeft = spThorough;   // 每回合第一张副词免费
         ultimateUsedThisTurn = false;
         formidableStack = 0;      // formidable 的叠加按回合重置
+        // ⚠ 能量每回合必须回到 energyMax。若这里写成 energy = 3（常量），
+        // 锈蚀减掉的 1 点会在下一回合被悄悄加回来，技能等于不存在；
+        // 若写成 energy -= 1 又会变成每回合递减最终锁死。
         energy = energyMax;
+        // 致盲在每回合开始时清掉：它是「下一题」的惩罚，不该跨回合累积，
+        // 否则连着几个回合题面全被遮，玩家会以为界面坏了。
 
         // 保下来的牌先回手
         hand.clear();
@@ -443,6 +468,12 @@ public class GBattle {
             for (GCard hc : hand) hold.add(hc.id);
             hand.addAll(G.drawCardsWithSyn(need, rnd, resonance, 0.55, hold));
         }
+        // 词汇吞噬者：发完牌才真的有牌可吃
+        consumeDevour();
+        // 语序织者：手牌发完再打乱顺序（见 applyScramble）。
+        // ⚠ 必须在 hand.clear() 和发牌**之后** —— 写在前面会被 clear() 直接清掉，
+        // 第一版就是写早了，技能等于不存在，测试也测不出来（因为手牌本来就在变）。
+        applyScramble();
         phase = PHASE_CHOOSE;
     }
 
@@ -671,8 +702,21 @@ public class GBattle {
         }
         if (spFormidable) formidableStack++;   // 这一张也算进去，下次更高
 
+        // 雾隐：迷雾怪隐入雾中时，下一次受到的伤害减半。
+        // 放在所有倍率算完之后、扣血之前，且只吃一次 —— 幂等由 fogShield 复位保证。
+        fogged = false;
+        if (fogShield) {
+            dmg = Math.max(1, dmg / 2);
+            fogShield = false;
+            fogged = true;
+        }
         enemyHp -= dmg;
         lastPlayed = c;
+        // 荆棘在引擎内结算（见 autoThorns 注释），界面不必再调。
+        // 顺序：先清零本轮标记，再结算把标记置回 true ——
+        // 这样界面的 applyThorns 看到 true 就知道"已经结算过"，不会双扣。
+        thornsSettledThisPlay = false;
+        autoThorns(dmg);
         // thorough：副词消耗减半 —— 实现成「每回合第一张副词免费」，
         // 因为能量是整数，减半没法表示；免费一次等价于把 1 点砍成 0.5x2。
         if (spThorough && c.isAdverb() && adverbFreeLeft) {
@@ -820,7 +864,8 @@ public class GBattle {
         int dmg = Math.max(4, G.baseDamage / 3);
         enemyHp -= dmg;
         lastMsg = "直接攻击 " + dmg + " 伤害";
-        if (enemyHp <= 0) { enemyHp = 0; phase = PHASE_WIN; }
+        // 修饰包 P4：直接攻击终结战斗同样要落档血量（理由见 true20_discard1）。
+        if (enemyHp <= 0) { enemyHp = 0; phase = PHASE_WIN; saveHp(); }
         else endTurn(false);
         return dmg;
     }
@@ -873,7 +918,11 @@ public class GBattle {
             case "true20_discard1":
                 enemyHp -= 20;
                 if (!hand.isEmpty()) discard.add(hand.remove(0));
-                if (enemyHp <= 0) { enemyHp = 0; phase = PHASE_WIN; }
+                // 修饰包 P4：直接 20 点真伤打死也要把当前血量落档。
+                // 原来这里只置 WIN 不 saveHp()，凡是被这张副词终结的战斗，
+                // 存档里的血量停在开战前 —— 下一场开局按开战前血量续命，
+                // 等于本场挨的打全部白挨。
+                if (enemyHp <= 0) { enemyHp = 0; phase = PHASE_WIN; saveHp(); }
                 break;
             case "skipCharge_chargeUp1":
                 skipEnemyCharge = true;
@@ -954,7 +1003,9 @@ public class GBattle {
         if (enemyCharge < enemyChargeNeed) return;
 
         enemyCharge = 0;
-        int dmg = enemy == null ? 10 : enemy.atk;
+        int dmg = enemy == null ? 10 : scaleAtk(enemy.atk, Math.max(0, enemyLayer));
+        // 回声傀儡：这一下改成复述你上一张牌（替换而非叠加，理由见 echoDamageInstead）
+        dmg = echoDamageInstead(dmg);
         // vigorous：答错的代价减半（敌人伤害砍一半，最低 1）
         if (spVigorous) dmg = Math.max(1, dmg / 2);
         if (wrongDoubled) { dmg = (int) Math.round(dmg * G.wrongDamageMultiplier); wrongDoubled = false; }
@@ -970,6 +1021,20 @@ public class GBattle {
 
         playerHp -= dmg;
         lastMsg = (enemy == null ? "敌人" : enemy.name) + " 攻击  " + dmg + " 伤害";
+
+        // ── 技能：命中后的附加效果 ───────────────────────
+        // 顺序很重要：先判死（下面的复活/判负逻辑），死了就不再触发附加效果。
+        // 所以这里只处理「还活着」的情形，死亡路径完全不动。
+        if (playerHp > 0) {
+            // 迷雾怪：隐入雾中，下一次受到的伤害降低
+            if (GData().SK_FOG.equals(enemySkill)) {
+                fogShield = true;
+                lastMsg += "　🌫 隐入雾中：下次伤害减半";
+            }
+            // 词汇吞噬者：挂账，下一回合发牌后吃一张（当场没牌可吃，见 markDevour）
+            markDevour();
+        }
+
         if (playerHp <= 0) {
             // 特殊词「非凡的」（marvelous）：每场战斗可复活一次。
             // 这里不直接进 PHASE_LOSE，而是把血压回一半血，打上"已用过"标记。
@@ -984,6 +1049,233 @@ public class GBattle {
             phase = PHASE_LOSE;
             saveHp();
         }
+    }
+
+    // ── 层数缩放参数 ─────────────────────────────────────
+    /**
+     * 每层血量增幅。
+     *
+     * ⚠ 0.12 → 0.08（2026-11-02 实测后下调）：0.12 时第 12 层血量 2.44 倍，
+     * 叠加六个敌人技能后，真实爬塔通关率被压到 20.8%（75% 认词率）。
+     * 0.08 让第 12 层降到 1.96 倍，通关率回到可玩区间，
+     * 同时保留「越往下越硬」的手感 —— 曲线变缓，方向不变。
+     *
+     * 实测（400 局/格，75% 认词率，带技能）：0.12 → 20.8%，0.08 → 37.3%，0.06 → 43.8%。
+     * 所以停在 0.08：0.06 已经偏简单，再降就失去「爬塔」的压力了。
+     */
+    public static final double HP_PER_LAYER = 0.08;
+    /** 每层攻击增幅。跟着血量同向下调（0.08 → 0.06），否则会「血厚但打不疼」，战斗变钝。 */
+    public static final double ATK_PER_LAYER = 0.06;
+    /** 血量缩放倍数上限。到顶之后靠技能和数量提升难度，不再堆数字。 */
+    public static final double HP_SCALE_CAP = 3.2;
+    /** 攻击缩放倍数上限。 */
+    public static final double ATK_SCALE_CAP = 2.4;
+
+    /** 本场敌人所处层数（0-based）。构造时由界面传入或从存档读。 */
+    public int enemyLayer = 0;
+
+    /** 按层数缩放血量。 */
+    public static int scaleHp(int base, int layer) {
+        double mul = Math.min(HP_SCALE_CAP, 1.0 + Math.max(0, layer) * HP_PER_LAYER);
+        return Math.max(1, (int) Math.round(base * mul));
+    }
+
+    /** 按层数缩放攻击。 */
+    public static int scaleAtk(int base, int layer) {
+        double mul = Math.min(ATK_SCALE_CAP, 1.0 + Math.max(0, layer) * ATK_PER_LAYER);
+        return Math.max(1, (int) Math.round(base * mul));
+    }
+
+    // ══════════════════════════════════════════════════════
+    //  敌人行为技能（cards.json 里 enemies[].skill）
+    // ══════════════════════════════════════════════════════
+    //
+    // 六个技能全部在**已有的结算通道上**挂钩，不新造伤害路径。
+    // 这一条是硬约束：v1.5.54 之后玩家存档里有血量，
+    // 任何绕过 saveHp() 的扣血都会让「这局的血」和「存档的血」分叉。
+
+    /** 本场战斗敌人技能 id（构造时定格，战斗中不变）。 */
+    public String enemySkill = "";
+
+    /** 雾隐已生效（迷雾怪）：下一次受到的伤害打折。 */
+    public boolean fogShield = false;
+    /** 本次出牌有没有被雾隐削掉伤害（仅战报用）。 */
+    public boolean fogged = false;
+    /** 吞噬挂账（词汇吞噬者）。enemyAct 时手牌已被清空，只能挂到下一回合兑现。 */
+    public boolean pendingDevour = false;
+
+    /** 本场已被锈蚀掉的能量上限（锈蚀骑士）。只减一次，用来还原显示。 */
+    public int rustedEnergy = 0;
+
+    /** 本场选项是否被打乱（语序织者）。供界面显示提示。 */
+    public boolean scrambled = false;
+
+    /** 回响伤害（回声傀儡复制你上一张牌的伤害）。仅战报用。 */
+    public int echoDamage = 0;
+
+    /** 吞噬掉的那张牌的名字（词汇吞噬者）。仅战报用。 */
+    public String devourEaten = "";
+
+    /** 荆棘反弹的累计伤害。仅战报用。 */
+    public int thornsTotal = 0;
+
+    /**
+     * 荆棘反弹：玩家答对并造成伤害后，按比例弹回来。
+     *
+     * ⚠ 为什么单独成一个方法、而不是塞进 playCard()：
+     * playCard 有 6 个提前 return（相同时义、能量耗尽、手牌空、敌人死……），
+     * 反弹必须挂在**确定造成了伤害**的那一条出口上，
+     * 否则会出现「敌人已经被打死了还反弹」「能量为 0 提前返回没反弹」这类不一致。
+     * 现在统一由界面层在 playCard() 返回 dmg>0 之后调用一次。
+     *
+     * @param dealt 本次实际造成的伤害
+     * @return 反弹掉的血量
+     */
+    public int applyThorns(int dealt) {
+        if (!GData().SK_THORNS.equals(enemySkill) || dealt <= 0) return 0;
+        // 本次出牌已经由 playCard 内部结算过 → 不重复扣血
+        if (thornsSettledThisPlay) return 0;
+        // 反弹 20%，至少 1 点：让「打它要付代价」可感知，
+        // 又不至于高到玩家不敢出牌（那等于把战斗变成僵局）。
+        //
+        // ⚠ 为什么从 30% 降到 20%：实测（RoguelikeProbe，400 局整塔模拟）
+        // 荆棘是六个技能里唯一会**惩罚正确答案**的 —— 玩家答对、打了 40 伤害，
+        // 反手被扣 12 血。在高认词率下这会翻转激励：打得越准，掉血越多，
+        // 于是最优策略变成「直接攻击」和「结束回合」熬过去。
+        // 20% 仍然有代价，但不会让「答对」变成亏本买卖。
+        int back = Math.max(1, (int) Math.round(dealt * 0.20));
+        // 反弹不应致死：留 1 血，否则会出现「赢了但血 0」的矛盾状态。
+        // 这跟 enemyAct() 里「扣到 0 才判负」是同一套口径。
+        int room = Math.max(0, playerHp - 1);
+        back = Math.min(back, room);
+        if (back <= 0) return 0;
+        playerHp -= back;
+        thornsTotal += back;
+        lastMsg += "　🌵 荆棘反弹 " + back;
+        saveHp();
+        return back;
+    }
+
+    /**
+     * 在 playCard 内部结算的荆棘版本。
+     *
+     * ⚠ 为什么不能只靠界面调 applyThorns：
+     * GameSimTest 的 2000 场模拟直接调 playCard()，没有 UI 参与 ——
+     * 如果反弹只在 GBattleView 里触发，引擎测试和真实战斗就不是同一套规则，
+     * 测试全绿也证明不了荆棘真的有效。现在 playCard 自己结算，
+     * 界面的 applyThorns 变成幂等的二次确认（返回 0）。
+     */
+    private void autoThorns(int dealt) {
+        if (!GData().SK_THORNS.equals(enemySkill) || dealt <= 0) return;
+        if (thornsSettledThisPlay) return;      // 本次出牌已结算过
+        thornsSettledThisPlay = true;
+        int back = Math.max(1, (int) Math.round(dealt * 0.20));
+        int room = Math.max(0, playerHp - 1);
+        back = Math.min(back, room);
+        if (back <= 0) return;
+        playerHp -= back;
+        thornsTotal += back;
+        lastMsg += "　🌵 荆棘反弹 " + back;
+        saveHp();
+    }
+
+    /** 本次出牌是否已结算过荆棘（防止界面再调一次 applyThorns 造成双倍反弹）。 */
+    public boolean thornsSettledThisPlay = false;
+
+    /** 供子方法取常量用（避免静态导入一大堆）。 */
+    private GameData GData() { return G; }
+
+    /**
+     * 锈蚀：本场能量上限 −1（最低 1）。
+     *
+     * ⚠ 必须在 startTurn() **之前**改 energyMax，且**只改一次**。
+     * 原来的写法如果在 startTurn 里每次减 1，第 3 回合能量就归零 →
+     * 玩家再也出不了牌，界面层 canAttackByEnergy() 直接恒 false，
+     * 这一场就只能「直接攻击」或「结束回合」等死 —— 就是能量锁死。
+     */
+    private void applyRust() {
+        if (!GData().SK_RUST.equals(enemySkill)) return;
+        if (rustedEnergy > 0) return;          // 已经锈过，幂等
+        int cut = 1;
+        int before = energyMax;
+        energyMax = Math.max(1, energyMax - cut);
+        rustedEnergy = before - energyMax;      // 记实际减了多少（可能因为下限没减成）
+        if (rustedEnergy > 0) {
+            energy = Math.min(energy, energyMax);
+        }
+    }
+
+    /**
+     * 吞噬：挂账，下一回合发完牌后吃掉一张。
+     *
+     * ⚠ 为什么不能当场吃：enemyAct() 只在 endTurn() 里被调用，而
+     * endTurn() 的第一件事就是 hand.clear() —— 敌人出手那一刻手牌**一定是空的**。
+     * 所以在 enemyAct 里遍历手牌吃牌是空操作，技能等于不存在
+     * （第一版就是这么写的，测试也因为"手牌本来就空"而误判通过）。
+     *
+     * 现在改成挂账标记，在 startTurn() 发完牌之后兑现，那里才真的有牌可吃。
+     */
+    private void markDevour() {
+        if (GData().SK_DEVOUR.equals(enemySkill)) pendingDevour = true;
+    }
+
+    /**
+     * 兑现吞噬挂账。在 startTurn() 发完牌之后调用。
+     *
+     * 只吃词牌、不吃副词 —— 副词是玩家的爆发资源（本回合改规则），
+     * 吃掉它等于随机剥夺一次翻盘机会，惩罚过重且玩家无从规避。
+     */
+    private void consumeDevour() {
+        if (!pendingDevour) return;
+        pendingDevour = false;
+        List<GCard> edible = new ArrayList<>();
+        for (GCard c : hand) if (c != null && c.isWord()) edible.add(c);
+        if (edible.isEmpty()) return;
+        GCard gone = edible.get(rnd.nextInt(edible.size()));
+        hand.remove(gone);
+        discard.add(gone);          // 进弃牌堆，不是凭空消失（否则玩家会觉得牌丢了）
+        devourEaten = gone.en;
+        lastMsg = "🕳 吞噬：" + gone.en + " 被吃掉了";
+    }
+
+    /**
+     * 回声：这一下攻击改成「复述你上一张打出的牌」。
+     *
+     * ⚠ 关键设计：回声**替换**普通攻击，不是叠加。
+     * 第一版写成了「普通攻击 + 回声」两笔伤害，回声傀儡 charge=1
+     * 等于每回合 8 + 12 = 20 点，比 Boss 的 10 还高一倍 ——
+     * 一个 mob1 的小怪成了全塔最痛的敌人，这是数值事故不是难度。
+     *
+     * 现在：有 lastPlayed 时用 baseDamage 代替 atk；没有就用 atk。
+     * 玩家因此有一个可操作的对策 —— 先打伤害小的牌。
+     *
+     * @return 替代后的伤害值
+     */
+    int echoDamageInstead(int fallback) {
+        if (!GData().SK_ECHO.equals(enemySkill)) return fallback;
+        if (lastPlayed == null) return fallback;
+        echoDamage = G.baseDamage;
+        return echoDamage;
+    }
+
+    /**
+     * 织乱：每回合把你手牌的顺序打乱。
+     *
+     * ⚠ 这里**没有**去动 GQuiz 的 options —— options 在 GQuiz 里本来就
+     * 已经 shuffle 过（discriminateQ / cnToEnQ 各自 Collections.shuffle(opts, rnd)），
+     * 而且判题靠 q.answer 索引定位，再打乱一次对判题毫无影响，
+     * 纯粹是「看起来动了但其实没动」。踩这个坑等于技能不存在。
+     *
+     * 改成打乱**手牌顺序**：界面按 hand 的顺序摆牌，顺序一变，
+     * 玩家就不能再靠"第三张是 abandon"这种空间记忆出牌，
+     * 每回合都得重新认一遍牌面 —— 这正是「语序被织者搅乱」的手感，
+     * 而且完全不碰出题/判题链路。
+     */
+    private void applyScramble() {
+        if (!GData().SK_SCRAMBLE.equals(enemySkill)) return;
+        scrambled = true;
+        if (hand.size() <= 1) return;
+        java.util.Collections.shuffle(hand, rnd);
     }
 
     /**

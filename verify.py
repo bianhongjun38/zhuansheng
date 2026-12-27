@@ -491,10 +491,10 @@ def main():
     check("下载时带 octet-stream",
           "application/octet-stream" in us,
           "不带的话 API 返回 JSON 而不是 APK")
+    main_src = open(os.path.join(SRC, "MainActivity.java"), encoding="utf-8").read()
     check("设置页显示版本号",
-          "检查更新 · 当前 v" in open(os.path.join(
-              PROJ, "src", "com", "zsb", "plan", "MainActivity.java"),
-              encoding="utf-8").read(),
+          'String localVersion = updater.currentVersion()' in main_src
+          and 'destination("检查更新", "当前 v" + localVersion' in main_src,
           "用户要能看到自己装的是哪一版")
 
     # ── 更新取值策略（2026-10-27 真实故障 → 2026-10-31 架构升级）────

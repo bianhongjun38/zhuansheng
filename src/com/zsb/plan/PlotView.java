@@ -28,14 +28,14 @@ import java.util.List;
  */
 public class PlotView extends View {
 
-    private static final int C_BG = 0xFF101319;
-    private static final int C_GRID = 0xFF20242E;
-    private static final int C_AXIS = 0xFF4A5364;
-    private static final int C_TICK = 0xFF6B7282;
-    private static final int C_CURVE = 0xFF3ECFAF;
-    private static final int C_DERIV = 0xFFE0A94A;
-    private static final int C_ROOT = 0xFFE05A54;
-    private static final int C_TANGENT = 0xFF7C6CF0;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_GRID = StudyUI.LINE;
+    private static final int C_AXIS = 0xFF527278;
+    private static final int C_TICK = StudyUI.MUTED;
+    private static final int C_CURVE = StudyUI.MINT;
+    private static final int C_DERIV = StudyUI.AMBER;
+    private static final int C_ROOT = StudyUI.PINK;
+    private static final int C_TANGENT = StudyUI.TEAL;
 
     private final PlotGeom.View view = new PlotGeom.View();
     private final Paint pGrid = new Paint();

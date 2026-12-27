@@ -57,15 +57,15 @@ public class SyncView {
         void onDone(boolean changedLocally);
     }
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF2FA8A0;
-    private static final int C_RED = 0xFFE05A54;
-    private static final int C_AMBER = 0xFFE0A94A;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_RED = StudyUI.PINK;
+    private static final int C_AMBER = StudyUI.AMBER;
 
     private static final String PREF = "zsb_sync";
     private static final String K_TOKEN = "token";
@@ -133,37 +133,14 @@ public class SyncView {
     }
 
     private void build() {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
         // 顶栏：关闭 ✕ + 标题
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
-
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); }
-        });
-        top.addView(close);
-
-        TextView title = new TextView(act);
-        title.setText("云同步");
-        title.setTextSize(17);
-        title.setTextColor(C_FG);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        root.addView(top);
+        root.addView(StudyUI.header(act, "云同步", this::dismiss));
 
         // 内容区（可滚动，键盘弹起时不被挤掉）
         ScrollView scroller = new ScrollView(act);
@@ -180,7 +157,8 @@ public class SyncView {
         body.addView(hint);
 
         // Token
-        body.addView(label("GitHub Token"));
+        TextView tokenLabel = label("GitHub Token");
+        body.addView(tokenLabel);
         etToken = field();
         etToken.setHint("粘贴 GitHub Token（需 gist 权限）");
         // 密码型文本：屏幕上不回显 token。
@@ -188,14 +166,19 @@ public class SyncView {
         etToken.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etToken.setTypeface(Typeface.MONOSPACE);
+        etToken.setId(View.generateViewId());
+        tokenLabel.setLabelFor(etToken.getId());
         body.addView(etToken);
 
         // Gist ID
-        body.addView(label("Gist ID"));
+        TextView gistLabel = label("Gist ID");
+        body.addView(gistLabel);
         etGist = field();
         etGist.setHint("首次留空，自动创建");
         etGist.setInputType(InputType.TYPE_CLASS_TEXT);
         etGist.setTypeface(Typeface.MONOSPACE);
+        etGist.setId(View.generateViewId());
+        gistLabel.setLabelFor(etGist.getId());
         body.addView(etGist);
 
         // 按钮行
@@ -203,7 +186,7 @@ public class SyncView {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(20), 0, 0);
 
-        btnPush = button("上传到云端", C_TEAL, 0xFF10151A);
+        btnPush = button("上传到云端", C_TEAL, StudyUI.BG);
         btnPush.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doPush(); }
         });
@@ -225,6 +208,7 @@ public class SyncView {
         // 状态
         tvStatus = new TextView(act);
         tvStatus.setTextSize(13);
+        tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_FG2);
         tvStatus.setLineSpacing(dp(5), 1f);
         tvStatus.setPadding(dp(2), dp(16), dp(2), dp(4));
@@ -264,21 +248,14 @@ public class SyncView {
         e.setHintTextColor(C_FG3);
         e.setSingleLine(true);
         e.setPadding(dp(14), dp(12), dp(14), dp(12));
-        e.setBackground(round(C_BG2, C_BG3, 1));
+        e.setBackground(StudyUI.field(act));
         e.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return e;
     }
 
     private TextView button(String text, int fill, int fg) {
-        TextView b = new TextView(act);
-        b.setText(text);
-        b.setTextSize(15);
-        b.setTextColor(fg);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(round(fill));
-        return b;
+        return StudyUI.button(act, text, fill, fg);
     }
 
     // ── 偏好存取 ──────────────────────────────────────────

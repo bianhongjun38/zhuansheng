@@ -124,12 +124,12 @@ public class BoardViewAudit {
         // 用真实 12sp 度量最坏情况
         Font fHead = new Font("Microsoft YaHei", Font.PLAIN, 12);
         java.awt.FontMetrics fmh = new java.awt.Canvas().getFontMetrics(fHead);
-        String worstHead = "\u276499/99\u3000\u27269999\u3000\u7b2c99\u5c42"
-                + "\u3000\u7b2c9\u56fe\u3000\u7279\u6b8a99\u3000\u9053\u517799";
+        String worstHead = "生命 99 / 99    金币 99999";
         int hw = fmh.stringWidth(worstHead);
         ok("顶栏最坏情况放得下", hw <= 332, hw + "px > 332dp");
-        // 同一行里不能同时有两个 weight=1 抢宽度的兄弟（标题已经占了）
-        ok("顶栏信息独立成行", msrc.contains("infoWrap"),
+        ok("顶栏信息独立成行", msrc.contains("labels.setOrientation(VERTICAL)")
+                        && msrc.contains("labels.addView(headerTitle)")
+                        && msrc.contains("labels.addView(headerStatus)"),
                 "顶栏信息没有独立容器，仍和标题抢宽度");
 
         // 名字必须靠原生截断，不能靠手算宽度。

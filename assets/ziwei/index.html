@@ -1,0 +1,1111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>紫微斗数</title>
+<style>
+:root{
+  --bg:#0b161b; --panel:#13242b; --panel2:#1c333b; --line:#29434b;
+  --txt:#ecf6f4; --dim:#b4cacb; --dim2:#8ea9ad;
+  --gold:#f5cc7b; --red:#ff9dad; --green:#8cdfab; --blue:#62d5d0;
+  --purple:#bc8cff;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+  font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none}
+body{padding:0 0 24px}
+.wrap{padding:12px 14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  padding:12px;margin-bottom:12px}
+.card h2{font-size:13px;margin:0 0 10px;color:var(--gold);font-weight:600;
+  letter-spacing:.5px}
+label{display:block;font-size:12px;color:var(--dim);margin:8px 0 4px}
+input,select{width:100%;padding:9px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+  font-size:14px;font-family:inherit;outline:none}
+input:focus,select:focus{border-color:var(--blue)}
+.row{display:flex;gap:8px}
+.row>div{flex:1}
+button{width:100%;padding:11px;border-radius:8px;border:none;
+  background:var(--gold);color:#0b161b;font-size:15px;font-weight:600;
+  font-family:inherit;margin-top:12px;cursor:pointer}
+button:active{opacity:.8}
+button.ghost{background:var(--panel2);color:var(--txt);border:1px solid var(--line);
+  font-size:13px;font-weight:400;margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.pal{background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+  padding:6px 5px;min-height:96px;position:relative;font-size:11px}
+.pal.body{box-shadow:inset 0 0 0 1px var(--gold)}
+.pal .pn{color:var(--dim2);font-size:10px;letter-spacing:.5px}
+.pal .pb{color:var(--gold);font-size:10px;opacity:.85}
+.pal .maj{color:var(--txt);font-weight:600;font-size:13px;line-height:1.35;
+  margin-top:2px}
+.pal .min{color:var(--dim);font-size:10px;line-height:1.3;margin-top:2px}
+.pal .adj{color:var(--dim2);font-size:9px;line-height:1.2;margin-top:2px}
+.mut{display:inline-block;font-size:9px;padding:0 2px;border-radius:2px;
+  margin-left:1px;vertical-align:top}
+.mut.lu{background:#1a7f37;color:#fff}
+.mut.quan{background:#9e6a03;color:#fff}
+.mut.ke{background:#1f6feb;color:#fff}
+.mut.ji{background:#a40e26;color:#fff}
+.kv{display:flex;flex-wrap:wrap;gap:6px}
+.kv span{background:var(--panel2);border:1px solid var(--line);
+  border-radius:20px;padding:4px 10px;font-size:12px}
+.kv b{color:var(--gold);font-weight:600}
+.hidden{display:none}
+.center{text-align:center;color:var(--dim);padding:24px;font-size:13px}
+.err{color:var(--red);font-size:12px;padding:8px;background:#2d1518;
+  border-radius:6px;margin-top:8px;word-break:break-all}
+.tabs{display:flex;gap:6px;margin-bottom:10px}
+.tabs button{flex:1;text-align:center;padding:7px;border-radius:8px;
+  background:var(--panel2);font-size:12px;color:var(--dim);
+  border:1px solid var(--line)}
+.tabs button.on{background:var(--gold);color:#0b161b;font-weight:600;
+  border-color:var(--gold)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:6px 4px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:400;font-size:11px}
+td{color:var(--txt)}
+.note{font-size:11px;color:var(--dim2);line-height:1.6;margin-top:8px}
+/* 历史记录 */
+.hist-n{color:var(--dim2);font-size:11px;font-weight:400;margin-left:4px}
+.hist-item{display:flex;align-items:center;gap:8px;padding:9px 10px;
+  border:1px solid var(--line);border-radius:8px;background:var(--panel2);
+  margin-bottom:7px}
+.hist-item:last-child{margin-bottom:0}
+.hist-main{flex:1;min-width:0;cursor:pointer}
+.hist-t{font-size:13px;color:var(--txt);line-height:1.35}
+.hist-t b{color:var(--gold);font-weight:600}
+.hist-s{font-size:11px;color:var(--dim2);margin-top:3px;line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist-del{flex:none;width:28px;height:28px;padding:0;margin:0;border-radius:6px;
+  background:transparent;border:1px solid var(--line);color:var(--dim2);
+  font-size:15px;line-height:1;font-weight:400}
+.hist-del:active{color:var(--red);border-color:var(--red)}
+.hist-clr{width:100%;margin-top:8px;padding:8px;border-radius:8px;
+  background:transparent;border:1px solid var(--line);color:var(--dim2);
+  font-size:12px;font-family:inherit}
+.ymd select{font-size:15px;text-align:center;padding:10px 4px}
+.ymd>div:nth-child(1){flex:1.35}
+.ymd>div:nth-child(2){flex:1}
+.ymd>div:nth-child(3){flex:1}
+
+:root{color-scheme:dark;--mint:#76e4c4}
+.wrap{max-width:820px;margin:auto;padding:6px 16px 20px}
+.card{border-radius:16px;padding:16px}
+.card h2{font-size:1rem;color:var(--txt);letter-spacing:normal}
+label,legend{font-size:.83rem;color:var(--dim)}
+select,button{min-height:44px}
+select{font-size:1rem;border-radius:10px}
+button{background:var(--mint);border-radius:11px;color:var(--bg)}
+button:disabled{opacity:.6;cursor:default}
+button:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.row>div{min-width:0}
+fieldset{border:0;padding:0;margin:10px 0 0;min-width:0}
+legend{padding:0 0 4px}
+.result-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.result-top h2{font-size:1.25rem;margin:0;color:var(--txt)}
+.result-top button{width:auto;margin:0;padding-inline:12px;white-space:nowrap}
+.tabs button{margin:0;color:var(--dim)}
+.tabs button.on{background:var(--mint);border-color:var(--mint);color:var(--bg)}
+.grid{gap:6px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.pal{padding:8px;border-radius:10px;overflow-wrap:anywhere}
+.pal .pn{color:var(--dim);font-size:.85rem;font-weight:600}
+.pal .pb,.pal .min,.pal .adj{font-size:.72rem;line-height:1.5}
+.pal .maj{font-size:.85rem;line-height:1.5}
+.hist-item{padding:0 4px 0 8px;gap:4px}
+.hist-main{margin:0;padding:8px 4px;background:transparent;color:var(--txt);text-align:left}
+.hist-t,.hist-s{display:block}
+.hist-del{width:44px;height:44px}
+.note,.err{font-size:.8rem}
+@media(max-width:420px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:340px){.wrap{padding-inline:12px}.card{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <!-- 输入 -->
+  <div class="card" id="formCard">
+    <h2>出生信息</h2>
+    <div class="row">
+      <div><label for="mode">历法</label><select id="mode">
+        <option value="solar">公历（阳历）</option>
+        <option value="lunar">农历（阴历）</option>
+      </select></div>
+      <div><label for="gender">性别</label><select id="gender">
+        <option value="男">男</option>
+        <option value="女">女</option>
+      </select></div>
+    </div>
+    <fieldset>
+      <legend>出生日期</legend>
+      <div class="row ymd">
+        <div><select id="by" aria-label="出生年份"></select></div>
+        <div><select id="bm" aria-label="出生月份"></select></div>
+        <div><select id="bd" aria-label="出生日"></select></div>
+      </div>
+    </fieldset>
+    <label for="hour">出生时辰</label>
+    <select id="hour"></select>
+    <button id="go">开始排盘</button>
+    <div class="err hidden" id="err" role="alert"></div>
+  </div>
+
+  <!-- 历史记录：排过的盘存在本机，下次不用重新填生日 -->
+  <div class="card" id="histCard">
+    <h2>历史记录 <span class="hist-n" id="histN"></span></h2>
+    <div id="histList"></div>
+    <div class="note" id="histEmpty">还没有排过盘。排完一次会自动记在这里，只存在这台手机上。</div>
+  </div>
+
+  <!-- 结果 -->
+  <div id="result" class="hidden">
+    <div class="result-top">
+      <h2 id="resultTitle" tabindex="-1">排盘结果</h2>
+      <button type="button" class="ghost" id="again">修改信息</button>
+    </div>
+    <nav class="tabs" aria-label="结果分类">
+      <button type="button" class="on" aria-pressed="true" data-t="chart">命盘</button>
+      <button type="button" aria-pressed="false" data-t="info">概要</button>
+      <button type="button" aria-pressed="false" data-t="geju">格局</button>
+      <button type="button" aria-pressed="false" data-t="yun">运限</button>
+    </nav>
+
+    <div id="pane-chart">
+      <div class="card">
+        <h2>十二宫</h2>
+        <div class="grid" id="grid"></div>
+        <div class="note" id="chartNote"></div>
+      </div>
+    </div>
+
+    <div id="pane-info" class="hidden">
+      <div class="card">
+        <h2>基本</h2>
+        <div class="kv" id="infoKv"></div>
+      </div>
+      <div class="card">
+        <h2>五行局与主星</h2>
+        <div class="kv" id="infoKv2"></div>
+      </div>
+      <div id="overview"></div>
+      <div id="starDetail"></div>
+    </div>
+
+    <div id="pane-geju" class="hidden">
+      <div class="card">
+        <h2>命宫提要</h2>
+        <div id="mingSum" class="note"></div>
+      </div>
+      <div id="gejuList"></div>
+    </div>
+
+    <div id="pane-yun" class="hidden">
+      <div class="card">
+        <h2>大限</h2>
+        <table><thead><tr><th>宫位</th><th>年龄</th><th>干支</th><th>四化</th></tr></thead>
+        <tbody id="daxianBody"></tbody></table>
+      </div>
+      <div class="card">
+        <h2>今年流年（<span id="yearLbl"></span>）</h2>
+        <div class="kv" id="yunKv"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script src="iztro.min.js"></script>
+<script src="patterns.js"></script>
+<script src="meanings.js"></script>
+<script>
+(function(){
+  'use strict';
+
+  var $ = function(id){ return document.getElementById(id); };
+
+  // ── 生日「日」下拉的长度完全是年月的函数，历史上 init() 和
+  //    历史记录还原都要用，所以提到模块级共用一个实现。 ──
+  function daysIn(y, m){ return new Date(y, m, 0).getDate(); }
+
+  function refillDaysFor(y, m){
+    var dSel = $('bd');
+    if (!dSel) return 0;
+    var n = daysIn(y, m);
+    var prev = parseInt(dSel.value,10);
+    while (dSel.options.length) dSel.remove(0);
+    for (var dd = 1; dd <= n; dd++){
+      var od = document.createElement('option');
+      od.value = String(dd);
+      od.textContent = dd + '日';
+      dSel.appendChild(od);
+    }
+    dSel.value = String(Math.min(isNaN(prev) ? 1 : prev, n));
+    return n;
+  }
+
+  /**
+   * 取 UMD 包。
+   *
+   * iztro.min.js 是 UMD：在浏览器里它挂 window.iztro，但在某些
+   * 容器（jsdom 的 runScripts、或者被当 CommonJS 处理的环境）里
+   * 会走 module.exports 分支，window 上就没有。
+   * 这里三个来源都试一遍，任何一个拿到都行。
+   */
+  function lib(){
+    if (typeof window !== 'undefined' && window.iztro) return window.iztro;
+    if (typeof iztro !== 'undefined') return iztro;
+    if (typeof self !== 'undefined' && self.iztro) return self.iztro;
+    return null;
+  }
+
+  // 时辰：0=早子 1=丑 ... 11=亥 12=晚子
+  var HOURS = [
+    '早子（00:00-00:59）','丑（01:00-02:59）','寅（03:00-04:59）',
+    '卯（05:00-06:59）','辰（07:00-08:59）','巳（09:00-10:59）',
+    '午（11:00-12:59）','未（13:00-14:59）','申（15:00-16:59）',
+    '酉（17:00-18:59）','戌（19:00-20:59）','亥（21:00-22:59）',
+    '晚子（23:00-23:59）'
+  ];
+
+  var MUT_CLASS = { '禄':'lu', '权':'quan', '科':'ke', '忌':'ji' };
+
+  var state = { last: null };
+
+  var inited = false;
+
+  function init(){
+    // 防重入：DOMContentLoaded 与末尾的兜底 init() 有可能都跑到，
+    // 重复执行会把 13 个时辰追加成 26 个（实际踩到过）。
+    if (inited) return;
+    inited = true;
+
+    var sel = $('hour');
+    for (var i=0;i<HOURS.length;i++){
+      var o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = HOURS[i];
+      sel.appendChild(o);
+    }
+    // ── 生日用三段下拉，不用 <input type="date"> ──
+    // system date picker 只能一个月一个月翻，填 1999 年的生日要按一百多次，
+    // 实测用户抱怨的就是这个。三段下拉一步到位，日还会跟着年月重新算。
+    var ySel = $('by'), mSel = $('bm'), dSel = $('bd');
+    var nowY = new Date().getFullYear();
+    for (var yy = 1901; yy <= 2099; yy++){
+      var oy = document.createElement('option');
+      oy.value = String(yy);
+      oy.textContent = yy + '年';
+      ySel.appendChild(oy);
+    }
+    for (var mm = 1; mm <= 12; mm++){
+      var om = document.createElement('option');
+      om.value = String(mm);
+      om.textContent = mm + '月';
+      mSel.appendChild(om);
+    }
+
+    var refillDays = function(keep){
+      if (!keep) dSel.value = '1';
+      refillDaysFor(parseInt(ySel.value,10), parseInt(mSel.value,10));
+    };
+
+    ySel.value = '2000';
+    mSel.value = '1';
+    refillDays(false);
+    dSel.value = '1';
+    ySel.addEventListener('change', function(){ refillDays(true); });
+    mSel.addEventListener('change', function(){ refillDays(true); });
+
+    // 默认按当前时间选时辰
+    var h = new Date().getHours();
+    sel.value = String(h === 23 ? 12 : Math.floor((h+1)/2));
+
+
+    // 能力检测：iztro 用了 class / 箭头函数 / flatMap，需要
+    // Chromium 69+（Android 7 起系统 WebView 才普遍跟到）。Android 6
+    // 的原厂 WebView 可能停在 44，会直接语法报错白屏。
+    // 这里提前探一下，给一句人话而不是让用户对着黑屏发呆。
+    try {
+      // eslint-disable-next-line no-new-func
+      new Function('return (()=>{}).toString()');
+      if (typeof [].flatMap !== 'function') throw new Error('no flatMap');
+    } catch (e) {
+      $('go').disabled = true;
+      $('go').textContent = '当前 WebView 版本过低';
+      fail('这台手机的 WebView 版本太旧，跑不动排盘内核。'
+        + '到应用商店更新「Android System WebView」，或升级系统后再试。');
+      return;
+    }
+
+    $('go').addEventListener('click', run);
+    $('again').addEventListener('click', function(){
+      $('result').classList.add('hidden');
+      $('formCard').classList.remove('hidden');
+      renderHistory();
+      window.scrollTo(0,0);
+    });
+
+    renderHistory();
+    var tabs = document.querySelectorAll('.tabs button');
+    for (var j=0;j<tabs.length;j++){
+      tabs[j].addEventListener('click', function(){
+        var t = this.getAttribute('data-t');
+        for (var k=0;k<tabs.length;k++){
+          var selected = tabs[k] === this;
+          tabs[k].classList.toggle('on', selected);
+          tabs[k].setAttribute('aria-pressed', String(selected));
+        }
+        var panes = ['chart','info','geju','yun'];
+        for (var m=0;m<panes.length;m++){
+          $('pane-'+panes[m]).classList.toggle('hidden', panes[m] !== t);
+        }
+      });
+    }
+  }
+
+  function fail(msg){
+    var e = $('err');
+    e.textContent = String(msg);
+    e.classList.remove('hidden');
+  }
+
+  function clearErr(){ $('err').classList.add('hidden'); }
+
+  function run(){
+    clearErr();
+    var y  = parseInt($('by').value,10);
+    var mo = parseInt($('bm').value,10);
+    var d  = parseInt($('bd').value,10);
+    if (!y || !mo || !d){ fail('请选择完整的生日'); return; }
+    if (!(y>1900 && y<2100)){ fail('年份需要在 1901-2099 之间'); return; }
+
+    var hi = parseInt($('hour').value,10);
+    var gender = $('gender').value;
+    var mode = $('mode').value;
+
+    var L2 = lib();
+    if (!L2){
+      fail('排盘内核未加载（iztro.min.js 缺失）');
+      return;
+    }
+
+    var a;
+    try {
+      if (mode === 'lunar'){
+        // byLunar(lunarDateStr, timeIndex, gender, isLeapMonth, fixLeap, language)
+        // 第 4 个参数是 isLeapMonth（不是 fixLeap）。闰月当前不支持输入，
+        // 传 false；fixLeap 传 true 与 bySolar 的 fixLeap=true 保持一致，
+        // 否则同一个生日在两种模式下会排到不同的宫。
+        a = L2.astro.byLunar(y+'-'+mo+'-'+d, hi, gender, false, true, 'zh-CN');
+      } else {
+        var pad = function(n){ return n<10 ? ('0'+n) : String(n); };
+        a = L2.astro.bySolar(y+'-'+pad(mo)+'-'+pad(d), hi, gender, true, 'zh-CN');
+      }
+    } catch(ex){
+      // iztro 对不存在的农历日子只抛一句 "invalid lunar date."，
+      // 用户根本不知道自己填错了什么——农历有大小月（29/30 天），
+      // 还会有闰月，公历能选到 31 号不代表农历也有三十。
+      var msg = String(ex && ex.message ? ex.message : ex);
+      if (/lunar/i.test(msg)){
+        fail('这个农历日期不存在。农历有大小月之分（29 或 30 天），'
+           + '请对着农历日历确认一下日子；如果那一年有闰月，'
+           + '目前只能按平时月份排。');
+      } else {
+        fail('排盘失败：' + msg);
+      }
+      return;
+    }
+
+    try { render(a); }
+    catch(ex){ fail('显示失败：' + (ex && ex.message ? ex : ex)); return; }
+
+    rememberBirth({ y: y, m: mo, d: d, hi: hi, gender: gender, mode: mode });
+
+    $('formCard').classList.add('hidden');
+    $('result').classList.remove('hidden');
+    $('resultTitle').focus();
+    $('result').scrollIntoView({block:'start'});
+  }
+
+  // ══ 历史记录 ═══════════════════════════════════════
+  // 用户反馈：「下次还要重来」。排一次盘要选年月日时+性别，查第二个人的
+  // 时候前面那次就丢了。这里把最近排过的生日存在 localStorage，
+  // 点一下就还原全部选项（包括公历/农历、性别、时辰）并直接重排。
+  //
+  // 存的是什么：只有出生参数和时间戳，不存命盘本身。重排一次 iztro
+  // 是纯本地计算、毫秒级，没必要把几百 KB 的盘塞进 localStorage。
+  var HIST_KEY = 'ziwei:history:v1';
+  var HIST_MAX = 12;
+
+  function histRead(){
+    try {
+      var raw = localStorage.getItem(HIST_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Object.prototype.toString.call(arr) === '[object Array]' ? arr : [];
+    } catch(e){ return []; }
+  }
+
+  function histWrite(arr){
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(arr)); } catch(e){}
+  }
+
+  function histKey(r){
+    return [r.mode, r.y, r.m, r.d, r.hi, r.gender].join('|');
+  }
+
+  function rememberBirth(r){
+    var arr = histRead();
+    var k = histKey(r);
+    var out = [{ mode: r.mode, y: r.y, m: r.m, d: r.d, hi: r.hi, gender: r.gender, at: Date.now() }];
+    for (var i=0;i<arr.length;i++){
+      var it = arr[i];
+      if (!it || typeof it.y !== 'number') continue;
+      if (histKey(it) === k) continue;     // 提到最前面，不重复
+      out.push(it);
+      if (out.length >= HIST_MAX) break;
+    }
+    histWrite(out);
+    renderHistory();
+  }
+
+  function fmtHist(r){
+    var p = function(n){ return n<10 ? ('0'+n) : String(n); };
+    var dateTxt = r.y + '-' + p(r.m) + '-' + p(r.d);
+    var hourTxt = HOURS[r.hi] || ('时辰' + r.hi);
+    var modeTxt = r.mode === 'lunar' ? '农历' : '公历';
+    return { main: dateTxt + '　' + r.gender, sub: modeTxt + ' · ' + hourTxt };
+  }
+
+  function renderHistory(){
+    var box = $('histList');
+    if (!box) return;
+    var arr = histRead();
+    box.innerHTML = '';
+    $('histN').textContent = arr.length ? ('· ' + arr.length) : '';
+    $('histEmpty').classList.toggle('hidden', arr.length > 0);
+    if (!arr.length) return;
+
+    for (var i=0;i<arr.length;i++){
+      (function(r){
+        var f = fmtHist(r);
+        var row = document.createElement('div');
+        row.className = 'hist-item';
+
+        var main = document.createElement('button');
+        main.type = 'button';
+        main.className = 'hist-main';
+        var birth = document.createElement('span');
+        birth.className = 'hist-t';
+        birth.textContent = f.main;
+        var time = document.createElement('span');
+        time.className = 'hist-s';
+        time.textContent = f.sub;
+        main.appendChild(birth);
+        main.appendChild(time);
+        main.addEventListener('click', function(){ applyHist(r); });
+
+        var del = document.createElement('button');
+        del.className = 'hist-del';
+        del.type = 'button';
+        del.textContent = '×';
+        del.setAttribute('aria-label', '删除 ' + f.main + ' 的排盘记录');
+        del.addEventListener('click', function(ev){
+          ev.stopPropagation();
+          var a = histRead();
+          var k = histKey(r), out = [];
+          for (var j=0;j<a.length;j++){ if (histKey(a[j]) !== k) out.push(a[j]); }
+          histWrite(out);
+          renderHistory();
+        });
+
+        row.appendChild(main);
+        row.appendChild(del);
+        box.appendChild(row);
+      })(arr[i]);
+    }
+  }
+
+  /** 还原一条历史并直接重排。 */
+  function applyHist(r){
+    clearErr();
+    $('by').value = String(r.y);
+    $('bm').value = String(r.m);
+    // 先按年月把日填满，再选日，否则 31 号在 2 月会被夹掉
+    refillDaysFor(r.y, r.m);
+    $('bd').value = String(Math.min(r.d, $('bd').options.length));
+    $('hour').value = String(r.hi);
+    $('gender').value = r.gender;
+    $('mode').value = r.mode === 'lunar' ? 'lunar' : 'solar';
+    run();
+  }
+
+  function starText(s){
+    var t = s.name;
+    if (s.brightness) t += '·' + s.brightness;
+    return t;
+  }
+
+  function mutBadge(m){
+    if (!m) return '';
+    var c = MUT_CLASS[m] || 'lu';
+    return '<i class="mut ' + c + '">' + m + '</i>';
+  }
+
+  function render(a){
+    state.last = a;
+
+    // ── 命盘 12 宫 ──
+    var g = $('grid');
+    g.innerHTML = '';
+    for (var i=0;i<a.palaces.length;i++){
+      var p = a.palaces[i];
+      var el = document.createElement('div');
+      el.className = 'pal' + (p.isBodyPalace ? ' body' : '');
+
+      var major = '';
+      for (var mi=0; mi<p.majorStars.length; mi++){
+        var s = p.majorStars[mi];
+        major += '<span>' + starText(s) + mutBadge(s.mutagen) + '</span>';
+      }
+      var minor = '';
+      for (var ni=0; ni<p.minorStars.length; ni++){
+        minor += '<span>' + p.minorStars[ni].name + mutBadge(p.minorStars[ni].mutagen) + '</span>';
+        if (ni < p.minorStars.length-1) minor += '、';
+      }
+      var adj = '';
+      for (var ai=0; ai<p.adjectiveStars.length; ai++){
+        adj += p.adjectiveStars[ai].name;
+        if (ai < p.adjectiveStars.length-1) adj += ' ';
+      }
+
+      el.innerHTML =
+        '<div class="pn">' + p.name + (p.isBodyPalace ? ' · 身' : '') + '</div>' +
+        '<div class="pb">' + p.heavenlyStem + p.earthlyBranch + '</div>' +
+        (major ? '<div class="maj">' + major + '</div>' : '') +
+        (minor ? '<div class="min">' + minor + '</div>' : '') +
+        (adj ? '<div class="adj">' + adj + '</div>' : '');
+      g.appendChild(el);
+    }
+
+    $('chartNote').textContent =
+      '共 12 宫 · 主星 ' + countStars(a, 'major') + ' 颗 · 吉煞辅星 ' +
+      countStars(a, 'minor') + ' 颗 · 金边框为身宫';
+
+    // ── 概要 ──
+    var kv = $('infoKv');
+    kv.innerHTML = '';
+    var pairs = [
+      ['公历', a.solarDate],
+      ['农历', a.lunarDate],
+      ['干支', a.chineseDate],
+      ['时辰', a.timeRange],
+      ['生肖', a.zodiac],
+      ['星座', a.sign],
+      ['性别', a.gender]
+    ];
+    for (var qi=0; qi<pairs.length; qi++){
+      kv.innerHTML += '<span>' + pairs[qi][0] + ' <b>' + (pairs[qi][1]||'—') + '</b></span>';
+    }
+
+    var kv2 = $('infoKv2');
+    kv2.innerHTML = '';
+    var pairs2 = [
+      ['五行局', a.fiveElementsClass],
+      ['命宫', a.earthlyBranchOfSoulPalace],
+      ['身宫', a.earthlyBranchOfBodyPalace],
+      ['命主', a.soul],
+      ['身主', a.body]
+    ];
+    for (var q2=0; q2<pairs2.length; q2++){
+      kv2.innerHTML += '<span>' + pairs2[q2][0] + ' <b>' + (pairs2[q2][1]||'—') + '</b></span>';
+    }
+
+    // ── 综合解读 ──
+    renderOverview(a);
+
+    // ── 命宫主星详解 ──
+    renderStarDetail(a);
+
+    // ── 大限 ──
+    var body = $('daxianBody');
+    body.innerHTML = '';
+    var ages = [];
+    for (var di=0; di<a.palaces.length; di++){
+      var dp = a.palaces[di];
+      if (!dp.decadal) continue;
+      var rng = dp.decadal.range || [];
+      ages.push(rng[0]);
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td>' + dp.name + '</td>' +
+        '<td>' + (rng.length===2 ? (rng[0]+'-'+rng[1]) : '—') + '</td>' +
+        '<td>' + (dp.decadal.heavenlyStem||'') + (dp.decadal.earthlyBranch||'') + '</td>' +
+        '<td>' + decadalSihua(dp.decadal.heavenlyStem) + '</td>';
+      body.appendChild(tr);
+    }
+    ages.sort(function(x,y){ return x-y; });
+    var curAge = 0;
+    // 大限起运年龄取第一段
+    $('yearLbl').textContent = new Date().getFullYear();
+
+    // ── 格局 ──
+    renderGeju(a);
+
+    // ── 流年 ──
+    // 注意：horoscope().decadal 只有 {index,name,heavenlyStem,earthlyBranch,
+    // palaceNames,mutagen,stars}，**没有 range**。大限年龄段只在
+    // palaces[i].decadal.range 上，所以上面那张表用的是后者。
+    var ykv = $('yunKv');
+    ykv.innerHTML = '';
+    try {
+      var today = new Date();
+      var pad2 = function(n){ return n<10 ? ('0'+n) : String(n); };
+      var hs = a.horoscope(pad2(today.getFullYear()) + '-01-01');
+      var yearly = hs.yearly || {};
+      var decadal = hs.decadal || {};
+
+      if (yearly.heavenlyStem){
+        ykv.innerHTML += '<span>流年干支 <b>' + yearly.heavenlyStem +
+          yearly.earthlyBranch + '</b></span>';
+      }
+      if (decadal.heavenlyStem){
+        // 大限干支所在宫 → 用它去 palaces 里找年龄段
+        var dRange = '';
+        for (var pi=0; pi<a.palaces.length; pi++){
+          var pp = a.palaces[pi];
+          if (pp.decadal && pp.decadal.heavenlyStem === decadal.heavenlyStem &&
+              pp.decadal.earthlyBranch === decadal.earthlyBranch && pp.decadal.range){
+            dRange = pp.decadal.range.join('-');
+            break;
+          }
+        }
+        ykv.innerHTML += '<span>当前大限 <b>' + (dRange || decadal.name || '—') +
+          '</b> ' + decadal.heavenlyStem + decadal.earthlyBranch + '</span>';
+      }
+      if (yearly.mutagen && yearly.mutagen.length === 4){
+        ykv.innerHTML += '<span>流年四化 <b>' + yearly.mutagen.join(' / ') + '</b></span>';
+      }
+      if (hs.age && hs.age.nominalAge){
+        ykv.innerHTML += '<span>虚岁 <b>' + hs.age.nominalAge + '</b></span>';
+      }
+      if (!ykv.innerHTML) ykv.innerHTML = '<span>运限数据不可用</span>';
+    } catch(ex2){
+      ykv.innerHTML = '<span>运限计算失败：' + (ex2 && ex2.message ? ex2.message : ex2) + '</span>';
+    }
+  }
+
+  /**
+   * 综合解读：把命宫、三方四正、四化、格局串成一段人话。
+   *
+   * 为什么要有这一屏：命盘本身是 12 个格子 + 几十个星名，普通人
+   * 看完完全不知道自己是什么命。格局页给的是「命中哪些古格」，
+   * 星曜页给的是「这颗星什么意思」，但没人把它们连起来。
+   * 这一屏就是那根线 —— 先说性格底色，再说用武之地，最后说
+   * 该注意什么。
+   */
+  function renderOverview(a){
+    var box = $('overview');
+    box.innerHTML = '';
+
+    var M = window.ZiweiMeanings || null;
+    var P3 = window.ZiweiPatterns || null;
+
+    // 命宫 + 三方四正（命、财、官、迁）
+    var byName = {};
+    for (var i=0;i<a.palaces.length;i++) byName[a.palaces[i].name] = a.palaces[i];
+
+    var ming = byName['命宫'] || null;
+    var cai  = byName['财帛'] || null;
+    var guan = byName['官禄'] || null;
+    var qian = byName['迁移'] || null;
+
+    var lines = [];
+
+    // ① 性格底色
+    if (ming && ming.majorStars.length && M){
+      var names = [], kws = [], natures = [];
+      for (var k=0;k<ming.majorStars.length;k++){
+        var s = ming.majorStars[k];
+        names.push(s.name);
+        var inf = M.get(s.name);
+        if (inf){ kws = kws.concat(inf.kw); natures.push(inf.nature); }
+      }
+      lines.push('<b style="color:var(--gold)">性格底色</b>：命宫坐 '
+        + names.join('、') + (natures.length ? '（' + natures.join('／') + '）' : '')
+        + '。核心特质是 ' + kws.slice(0,4).join('、') + '。');
+    } else if (ming){
+      lines.push('<b style="color:var(--gold)">性格底色</b>：命宫空宫，'
+        + '不受单一星性拘束，性格弹性大，但也容易缺乏明确主张 —— '
+        + '宜借迁移宫（' + (qian ? (qian.majorStars.map(function(x){return x.name;}).join('、') || '亦空') : '—')
+        + '）的星曜来参照。');
+    }
+
+    // ② 用武之地（官禄）
+    //
+    // 这里不能直接用 kw —— 廉贞的 kw 里有「桃花」、破军有「变动」，
+    // 拿去形容官禄宫很奇怪（「适合发挥桃花与多变的场域」）。
+    // 事业向关键词单独列一张表。
+    var CAREER_KW = {
+      '紫微': '管理、决策、统筹', '天机': '企划、参谋、技术',
+      '太阳': '公职、教育、传媒', '武曲': '金融、工程、实业',
+      '天同': '服务、餐饮、文化', '廉贞': '政法、艺术、公关',
+      '天府': '财务、行政、地产', '太阴': '文职、财务、不动产',
+      '贪狼': '业务、演艺、投资', '巨门': '律政、咨询、学术',
+      '天相': '行政、法务、协调', '天梁': '医药、法律、教育',
+      '七杀': '军警、创业、外科', '破军': '创业、改革、技术'
+    };
+    if (guan){
+      var gn = guan.majorStars.map(function(x){ return x.name; }).join('、');
+      var gkw = [];
+      for (var g2=0; g2<guan.majorStars.length; g2++){
+        var ck = CAREER_KW[guan.majorStars[g2].name];
+        if (ck) gkw.push(ck);
+      }
+      lines.push('<b style="color:var(--gold)">用武之地</b>：官禄宫'
+        + (gn ? '见 ' + gn : '无主星')
+        + (gkw.length ? '，传统上对应的行当是' + gkw.join('；') : '')
+        + '。');
+    }
+
+    // ③ 财（财帛）
+    if (cai){
+      var cn = cai.majorStars.map(function(x){ return x.name; }).join('、');
+      var luStar = null;
+      for (var c2=0;c2<cai.minorStars.length;c2++){
+        if (cai.minorStars[c2].name === '禄存') luStar = '禄存';
+      }
+      lines.push('<b style="color:var(--gold)">财路</b>：财帛宫'
+        + (cn ? '坐 ' + cn : '无主星')
+        + (luStar ? '，并有禄存同宫 —— 主财禄稳定、善积累' : '')
+        + '。');
+    }
+
+    // ④ 四化落点
+    var hua = { '禄':[], '权':[], '科':[], '忌':[] };
+    for (var p2=0;p2<a.palaces.length;p2++){
+      var pp = a.palaces[p2];
+      var all = [].concat(pp.majorStars, pp.minorStars);
+      for (var s2=0;s2<all.length;s2++){
+        var st = all[s2];
+        if (st.mutagen && hua[st.mutagen]){
+          hua[st.mutagen].push(st.name + '在' + pp.name);
+        }
+      }
+    }
+    var huaTxt = [];
+    var huaKeys = ['禄','权','科','忌'];
+    for (var h2=0;h2<huaKeys.length;h2++){
+      var hk = huaKeys[h2];
+      if (hua[hk].length) huaTxt.push('化' + hk + '：' + hua[hk].join('、'));
+    }
+    if (huaTxt.length){
+      lines.push('<b style="color:var(--gold)">四化落点</b>：' + huaTxt.join('；') + '。'
+        + (hua['忌'].length ? '化忌所在之处，是一生需要多花心思的课题。' : ''));
+    }
+
+    // ⑤ 格局定性
+    if (P3){
+      try {
+        var ps = P3.detectPatterns(toZiweiChart(a)) || [];
+        var up = [], down = [];
+        for (var q=0;q<ps.length;q++){
+          if (ps[q].level === 'excellent') up.push(ps[q].name);
+          else if (ps[q].level === 'caution') down.push(ps[q].name);
+        }
+        if (up.length){
+          lines.push('<b style="color:var(--green)">成格</b>：命中 ' + up.join('、')
+            + '，属传统评价中的上格 —— 起点或潜力较好，但成格看的是「条件满足」，'
+            + '不等于不用努力。');
+        }
+        if (down.length){
+          lines.push('<b style="color:var(--red)">留意</b>：另有 ' + down.join('、')
+            + '。这类组合古书标记为需谨慎，重点在「主动管理」而非宿命论 —— '
+            + '知道自己容易在哪儿栽跟头，就已经比不知道强。');
+        }
+        if (!up.length && !down.length){
+          lines.push('<b>格局</b>：未命中特征鲜明的古格。多数命盘如此，无格不等于命不好。');
+        }
+      } catch(ignored){}
+    }
+
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<h2>综合解读</h2>'
+      + lines.map(function(t){
+          return '<div style="font-size:13px;line-height:1.85;margin-bottom:8px">' + t + '</div>';
+        }).join('');
+    box.appendChild(card);
+  }
+
+  /**
+   * 命宫主星解读 + 六吉六煞简读。
+   *
+   * 只解读「命宫」而不解读十二宫，是刻意的：命宫是全盘根本
+   * （《全书》：「命宫定，则一生格局定」），其余十一宫都要靠
+   * 命宫来定位才有意义。整盘逐宫解读会变成一本星曜词典，
+   * 用户读完记住了零个。所以这里只把命宫讲透，再列出命宫里的
+   * 辅煞作补充。
+   */
+  function renderStarDetail(a){
+    var box = $('starDetail');
+    box.innerHTML = '';
+
+    var M = window.ZiweiMeanings || (typeof ZiweiMeanings !== 'undefined' ? ZiweiMeanings : null);
+    if (!M){ return; }
+
+    // 找命宫
+    var ming = null;
+    for (var i=0;i<a.palaces.length;i++){
+      if (a.palaces[i].name === '命宫'){ ming = a.palaces[i]; break; }
+    }
+    if (!ming){
+      // iztro 的宫名可能带「命宫」以外的写法，退回按地支匹配
+      for (var j=0;j<a.palaces.length;j++){
+        if (a.palaces[j].earthlyBranch === a.earthlyBranchOfSoulPalace){ ming = a.palaces[j]; break; }
+      }
+    }
+    if (!ming) return;
+
+    // 主星
+    if (!ming.majorStars.length){
+      var empty = document.createElement('div');
+      empty.className = 'card';
+      empty.innerHTML = '<h2>命宫</h2><div style="font-size:13px;line-height:1.8">'
+        + '命宫无主星（空宫）。传统看法是「借对宫安星」——'
+        + '要参考迁移宫的主星来定性格底色。空宫本身不主凶，'
+        + '很多空宫之人反而因不受单一星性拘束而更具弹性。</div>';
+      box.appendChild(empty);
+    } else {
+      for (var k=0;k<ming.majorStars.length;k++){
+        var s = ming.majorStars[k];
+        var info = M.get(s.name);
+        if (!info) continue;
+        var card = document.createElement('div');
+        card.className = 'card';
+        var bright = s.brightness && M.brightness[s.brightness]
+          ? ' · ' + M.brightness[s.brightness] : '';
+        var mut = s.mutagen
+          ? ' <i class="mut ' + (MUT_CLASS[s.mutagen]||'lu') + '">化' + s.mutagen + '</i>'
+          : '';
+        card.innerHTML =
+          '<h2>' + s.name + ' <span style="color:var(--dim2);font-weight:400;font-size:11px">'
+          + info.nature + bright + '</span>' + mut + '</h2>'
+          + '<div style="font-size:13px;line-height:1.8">' + info.txt + '</div>'
+          + '<div class="note" style="color:var(--green)">✓ ' + info.good + '</div>'
+          + '<div class="note" style="color:var(--red)">! ' + info.bad + '</div>'
+          + '<div class="note">关键词：' + info.kw.join(' / ') + '</div>';
+        box.appendChild(card);
+      }
+    }
+
+    // 命宫里的辅煞
+    var extras = [];
+    for (var m=0;m<ming.minorStars.length;m++){
+      var mn = ming.minorStars[m];
+      var mi = M.minorOf(mn.name);
+      if (mi) extras.push({ name: mn.name, text: mi, mutagen: mn.mutagen });
+    }
+    if (extras.length){
+      var ec = document.createElement('div');
+      ec.className = 'card';
+      var h = '<h2>命宫辅煞</h2>';
+      for (var e=0;e<extras.length;e++){
+        h += '<div style="font-size:12px;line-height:1.7;margin-bottom:6px">'
+          + '<b style="color:var(--gold)">' + extras[e].name + '</b>'
+          + (extras[e].mutagen ? ' <i class="mut ' + (MUT_CLASS[extras[e].mutagen]||'lu') + '">化' + extras[e].mutagen + '</i>' : '')
+          + '　' + extras[e].text + '</div>';
+      }
+      ec.innerHTML = h;
+      box.appendChild(ec);
+    }
+
+    // 免责
+    var disc = document.createElement('div');
+    disc.className = 'note';
+    disc.style.padding = '0 2px 8px';
+    disc.textContent = '以上为传统命理体系内的通行论述，仅供文化了解与娱乐参考，'
+      + '不构成任何决策依据。';
+    box.appendChild(disc);
+  }
+
+  /**
+   * 格局识别。
+   *
+   * 把 iztro 的命盘转成 patterns.js 期待的 ZiweiChart 结构，再交给
+   * 上游那套 34 格局引擎。转换只做两件事：
+   *   1. 地支转成 0-11（子=0 … 亥=11）
+   *   2. 三类星合并进 stars[]，带上 type / brightness / mutagen
+   *
+   * 为什么必须转换而不是直接传 a：patterns.js 按 branch 数字定位宫位，
+   * 它不管 iztro 的对象长什么样。这层适配是唯一需要维护的耦合点。
+   */
+  var BRANCHES = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+
+  function toZiweiChart(a){
+    var palaces = [];
+    for (var i=0;i<a.palaces.length;i++){
+      var p = a.palaces[i];
+      var stars = [];
+      var push = function(list, type){
+        for (var k=0;k<list.length;k++){
+          var s = list[k];
+          stars.push({
+            name: s.name,
+            type: type,
+            brightness: s.brightness || null,
+            mutagen: s.mutagen || null
+          });
+        }
+      };
+      push(p.majorStars, 'major');
+      push(p.minorStars, 'minor');
+      push(p.adjectiveStars, 'adjective');
+      palaces.push({
+        branch: BRANCHES.indexOf(p.earthlyBranch),
+        name: p.name,
+        stars: stars
+      });
+    }
+    return {
+      palaces: palaces,
+      mingGongBranch: BRANCHES.indexOf(a.earthlyBranchOfSoulPalace),
+      shenGongBranch: BRANCHES.indexOf(a.earthlyBranchOfBodyPalace)
+    };
+  }
+
+  var LEVEL_TEXT = {
+    excellent: '上格',
+    good: '中格',
+    caution: '恶格',
+    neutral: '助力格'
+  };
+
+  function renderGeju(a){
+    var list = $('gejuList');
+    var sum = $('mingSum');
+    list.innerHTML = '';
+    sum.innerHTML = '';
+
+    var P2 = window.ZiweiPatterns || (typeof ZiweiPatterns !== 'undefined' ? ZiweiPatterns : null);
+    if (!P2){
+      sum.textContent = '格局引擎未加载（patterns.js 缺失）';
+      return;
+    }
+
+    var chart;
+    try { chart = toZiweiChart(a); }
+    catch(ex){ sum.textContent = '命盘转换失败：' + ex.message; return; }
+
+    // 命宫提要
+    try {
+      var ms = P2.getMingGongSummary(chart);
+      if (ms && ms.stars && ms.stars.length){
+        sum.innerHTML = '命宫主星 <b style="color:var(--gold)">' + ms.stars.join('、') + '</b>'
+          + (ms.nature ? ' · ' + ms.nature : '')
+          + (ms.keywords && ms.keywords.length
+              ? '<br>关键词：<b style="color:var(--gold)">' + ms.keywords.join(' / ') + '</b>'
+              : '');
+      } else {
+        sum.textContent = '命宫无主星（空宫），需借对宫星曜参考。';
+      }
+    } catch(ex2){
+      sum.textContent = '命宫提要计算失败';
+    }
+
+    // 格局列表
+    var pats;
+    try { pats = P2.detectPatterns(chart) || []; }
+    catch(ex3){
+      list.innerHTML = '<div class="card"><div class="note">格局识别失败：'
+        + (ex3.message || ex3) + '</div></div>';
+      return;
+    }
+
+    if (!pats.length){
+      list.innerHTML = '<div class="card"><div class="note">'
+        + '这张盘没有命中古籍记载的成格条件。无格不等于命不好 —— '
+        + '多数普通命盘都属于这种情况，古书本来就只收录特征鲜明的组合。</div></div>';
+      return;
+    }
+
+    // 按档位排序：上格 → 中格 → 助力格 → 恶格
+    var ORDER = { excellent: 0, good: 1, neutral: 2, caution: 3 };
+    pats.sort(function(x,y){
+      return (ORDER[x.level]||9) - (ORDER[y.level]||9);
+    });
+
+    for (var i=0;i<pats.length;i++){
+      var pt = pats[i];
+      var cls = pt.level === 'caution' ? 'ji' : (pt.level === 'excellent' ? 'lu' : 'ke');
+      var card = document.createElement('div');
+      card.className = 'card';
+      var cond = '';
+      if (pt.conditions){
+        if (pt.conditions.required && pt.conditions.required.length){
+          cond += '<div class="note">成立：' + pt.conditions.required.join('；') + '</div>';
+        }
+        if (pt.conditions.bonus && pt.conditions.bonus.length){
+          cond += '<div class="note" style="color:var(--green)">加分：'
+            + pt.conditions.bonus.join('；') + '</div>';
+        }
+        if (pt.conditions.breaking && pt.conditions.breaking.length){
+          cond += '<div class="note" style="color:var(--red)">破格：'
+            + pt.conditions.breaking.join('；') + '</div>';
+        }
+      }
+      card.innerHTML =
+        '<h2><i class="mut ' + cls + '">' + (LEVEL_TEXT[pt.level]||'') + '</i> '
+        + pt.name + '</h2>'
+        + '<div style="font-size:13px;line-height:1.7">' + (pt.description||'') + '</div>'
+        + cond
+        + (pt.source ? '<div class="note">出处：' + pt.source + '</div>' : '');
+      list.appendChild(card);
+    }
+  }
+
+  // 天干 → 四化，用于大限行展示
+  var SIHUA_TABLE = {
+    '甲':['廉贞','破军','武曲','太阳'],
+    '乙':['天机','天梁','紫微','太阴'],
+    '丙':['天同','天机','文昌','廉贞'],
+    '丁':['太阴','天同','天机','巨门'],
+    '戊':['贪狼','太阴','右弼','天机'],
+    '己':['武曲','贪狼','天梁','文曲'],
+    '庚':['太阳','武曲','太阴','天同'],
+    '辛':['巨门','太阳','文曲','文昌'],
+    '壬':['天梁','紫微','左辅','武曲'],
+    '癸':['破军','巨门','太阴','贪狼']
+  };
+  var SIHUA_MARK = ['禄','权','科','忌'];
+
+  function decadalSihua(stem){
+    var arr = SIHUA_TABLE[stem];
+    if (!arr) return '—';
+    var out = '';
+    for (var i=0;i<4;i++){
+      out += '<i class="mut ' + MUT_CLASS[SIHUA_MARK[i]] + '">' + arr[i] + SIHUA_MARK[i] + '</i>';
+    }
+    return out;
+  }
+
+  function countStars(a, which){
+    var n = 0;
+    for (var i=0;i<a.palaces.length;i++){
+      n += (a.palaces[i][which === 'major' ? 'majorStars' : 'minorStars'] || []).length;
+    }
+    return n;
+  }
+
+  if (document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>

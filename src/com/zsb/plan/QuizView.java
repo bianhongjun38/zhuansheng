@@ -2,14 +2,12 @@ package com.zsb.plan;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -21,8 +19,10 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 做题界面 —— 单选，当场判分，做错进错题本。
@@ -41,15 +41,15 @@ import java.util.Map;
  */
 public class QuizView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAF;
-    private static final int C_RED = 0xFFE05A54;
-    private static final int C_AMBER = 0xFFE0A94A;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_RED = StudyUI.PINK;
+    private static final int C_AMBER = StudyUI.AMBER;
 
     private final Activity act;
     private final Store store;
@@ -62,8 +62,11 @@ public class QuizView {
     private int idx = 0;
     private int right = 0;
     private boolean answered = false;
+    private String activeSubject;
+    private boolean wrongReview;
 
     private TextView tvProgress;
+    private ProgressBar progress;
     private TextView tvStem;
     private LinearLayout optBox;
     private TextView tvSol;
@@ -105,7 +108,7 @@ public class QuizView {
             Toast("题库里没有 " + year + " 年的题");
             return;
         }
-        start(title);
+        start(subject, title, false, null);
     }
 
     /**
@@ -121,7 +124,7 @@ public class QuizView {
         }
         queue.clear();
         if (onlyWrong) {
-            List<String> ids = store.wrongIds(subject);
+            Set<String> ids = new HashSet<>(store.wrongIds(null));
             for (JSONObject q : all) {
                 if (ids.contains(q.optString("id"))) queue.add(q);
             }
@@ -142,13 +145,30 @@ public class QuizView {
             for (int i = 0; i < noA.size() && queue.size() < limit; i++) queue.add(noA.get(i));
         }
         if (queue.isEmpty()) { Toast("没有题"); return; }
-        start(title);
+        start(subject, title, onlyWrong, null);
     }
 
-    private void start(String title) {
+    /** 按题号重新做一道错题。旧存档可能没有学科，按现有题库定位。 */
+    public void openWrong(String qid, String title, Runnable onExit) {
+        for (String subject : new String[]{"comp", "eng"}) {
+            for (JSONObject question : bank(subject)) {
+                if (!question.optString("id").equals(qid)) continue;
+                queue.clear();
+                queue.add(question);
+                start(subject, title, true, onExit);
+                return;
+            }
+        }
+        Toast("这道题已不在当前题库，可从错题库移除。");
+    }
+
+    private void start(String subject, String title, boolean review, Runnable onExit) {
+        activeSubject = subject;
+        wrongReview = review;
         idx = 0; right = 0; answered = false;
         wrong.clear();
         buildDialog(title);
+        if (onExit != null) dlg.setOnDismissListener(dialog -> onExit.run());
         render();
         dlg.show();
     }
@@ -160,74 +180,52 @@ public class QuizView {
     }
 
     private void buildDialog(String title) {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // 顶栏
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
+        root.addView(StudyUI.header(act, title, this::dismiss));
+        tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
+        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
+        root.addView(tvProgress);
+        progress = StudyUI.progress(act);
+        StudyUI.addProgress(root, progress);
 
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); }
-        });
-        top.addView(close);
-
-        TextView t = new TextView(act);
-        t.setText(title);
-        t.setTextSize(15);
-        t.setTextColor(C_FG2);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(t, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvProgress = new TextView(act);
-        tvProgress.setTextSize(13);
-        tvProgress.setTextColor(C_FG3);
-        top.addView(tvProgress);
-        root.addView(top);
-
-        // 可滚动内容区
         scroller = new ScrollView(act);
+        scroller.setFillViewport(true);
         LinearLayout body = new LinearLayout(act);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(4), dp(16), dp(12));
+        body.setPadding(dp(16), dp(2), dp(16), dp(16));
 
-        tvStem = new TextView(act);
-        tvStem.setTextSize(17);
-        tvStem.setTextColor(C_FG);
-        tvStem.setLineSpacing(dp(6), 1f);
-        body.addView(tvStem);
+        LinearLayout question = StudyUI.panel(act);
+        tvStem = StudyUI.text(act, "", 19, C_FG, true);
+        tvStem.setLineSpacing(dp(5), 1f);
+        question.addView(tvStem);
+        body.addView(question);
 
         optBox = new LinearLayout(act);
         optBox.setOrientation(LinearLayout.VERTICAL);
-        optBox.setPadding(0, dp(16), 0, 0);
+        optBox.setPadding(0, dp(12), 0, 0);
         body.addView(optBox);
 
-        tvSol = new TextView(act);
-        tvSol.setTextSize(14);
-        tvSol.setTextColor(C_FG2);
+        tvSol = StudyUI.text(act, "", 15, C_FG2, false);
         tvSol.setLineSpacing(dp(5), 1f);
-        tvSol.setPadding(dp(2), dp(16), dp(2), 0);
+        tvSol.setPadding(dp(16), dp(14), dp(16), dp(14));
         tvSol.setVisibility(View.GONE);
-        body.addView(tvSol);
+        tvSol.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams solutionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        solutionLp.topMargin = dp(8);
+        body.addView(tvSol, solutionLp);
 
         scroller.addView(body);
         root.addView(scroller, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         navBar = new LinearLayout(act);
-        navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setGravity(Gravity.CENTER);
-        navBar.setPadding(dp(16), dp(6), dp(16), dp(16));
+        navBar.setPadding(dp(16), dp(6), dp(16), dp(12));
         root.addView(navBar);
 
         dlg.setContentView(root);
@@ -238,8 +236,8 @@ public class QuizView {
         answered = false;
         JSONObject q = queue.get(idx);
 
-        tvProgress.setText((idx + 1) + " / " + queue.size() + "   ✓" + right);
-        tvStem.setText((idx + 1) + ". " + q.optString("q", ""));
+        updateProgress();
+        tvStem.setText(q.optString("q", ""));
         tvSol.setVisibility(View.GONE);
         tvSol.setText("");
 
@@ -249,20 +247,21 @@ public class QuizView {
 
         JSONArray opts = q.optJSONArray("o");
         int n = opts == null ? 0 : opts.length();
+        if (n == 0) {
+            TextView reveal = StudyUI.button(act, "查看解析", C_BG3, C_FG);
+            reveal.setOnClickListener(v -> choose(-1, null));
+            optBox.addView(reveal);
+        }
         for (int i = 0; i < n; i++) {
             final int fi = i;
             final String text = opts.optString(i, "");
-            final TextView row = new TextView(act);
-            row.setText("ABCD".charAt(Math.min(i, 3)) + ".  " + text);
+            final TextView row = StudyUI.button(act, optionLetter(i) + "   " + text, C_BG2, C_FG);
+            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
             row.setTextSize(16);
             row.setTextColor(C_FG);
             row.setLineSpacing(dp(4), 1f);
             row.setPadding(dp(15), dp(14), dp(15), dp(14));
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(C_BG2);
-            g.setCornerRadius(dp(12));
-            g.setStroke(dp(1), C_BG3);
-            row.setBackground(g);
+            row.setBackground(StudyUI.touch(act, C_BG2, 13, StudyUI.LINE));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.setMargins(0, dp(5), 0, dp(5));
@@ -276,8 +275,18 @@ public class QuizView {
         }
     }
 
+    private void updateProgress() {
+        tvProgress.setText("第 " + (idx + 1) + " / " + queue.size() + " 题   ·   答对 " + right + " 题");
+        progress.setMax(queue.size());
+        progress.setProgress(idx + (answered ? 1 : 0));
+    }
+
+    private static char optionLetter(int index) {
+        return (char) ('A' + index);
+    }
+
     private void choose(int pick, TextView row) {
-        if (idx >= queue.size()) return;
+        if (answered || idx >= queue.size()) return;
         answered = true;
         JSONObject q = queue.get(idx);
         int ans = q.optInt("a", -1);
@@ -287,114 +296,62 @@ public class QuizView {
         // 解析可信度护栏，见 trustedSol()
         String sol = trustedSol(q);
 
-        if (ans < 0) {
-            // 没答案：只标记"已选"，不判对错 —— 不编造答案
-            paint(row, C_AMBER);
-            tvSol.setVisibility(View.VISIBLE);
-            tvSol.setText("这道题暂未收录答案，先自己判断。"
+        int feedbackColor;
+        for (int i = 0; i < optBox.getChildCount(); i++) {
+            View option = optBox.getChildAt(i);
+            option.setClickable(false);
+            option.setFocusable(false);
+        }
+        if (ans < 0 || ans >= n) {
+            if (row != null) paint(row, C_AMBER, "已选择");
+            feedbackColor = C_AMBER;
+            tvSol.setText("这道题暂未收录答案。"
                     + (sol.isEmpty() ? "" : "\n\n" + sol));
         } else {
-            // 把所有选项该上的色都上齐
             for (int i = 0; i < n; i++) {
-                View cv = optBox.getChildAt(i);
-                if (!(cv instanceof TextView)) continue;
-                if (i == ans) paint((TextView) cv, C_TEAL);
-                else if (i == pick) paint((TextView) cv, C_RED);
+                TextView option = (TextView) optBox.getChildAt(i);
+                if (i == ans) paint(option, C_TEAL, "正确答案");
+                else if (i == pick) paint(option, C_RED, "你的答案");
             }
             if (pick == ans) {
                 right++;
+                if (wrongReview) store.removeWrong(q.optString("id"));
             } else {
                 wrong.add(q);
-                store.addWrong(q.optString("id"), q.optString("subjectSafe", ""), q.optString("q"), "");
+                store.addWrong(q.optString("id"), activeSubject, q.optString("q"), "");
             }
-            tvSol.setVisibility(View.VISIBLE);
-            tvSol.setText(pick == ans
-                    ? ("答对了。" + (sol.isEmpty() ? "" : "\n\n" + sol))
-                    : ("答错了，正确答案是 " + "ABCD".charAt(ans) + "。"
-                       + (sol.isEmpty() ? "" : "\n\n" + sol)));
+            feedbackColor = pick == ans ? C_TEAL : C_RED;
+            String result = pick == ans ? (wrongReview ? "答对了，已移出错题库。" : "答对了。")
+                    : "答错了，正确答案是 " + optionLetter(ans) + "。";
+            tvSol.setText(result
+                    + (sol.isEmpty() ? "" : "\n\n" + sol));
         }
+        tvSol.setBackground(StudyUI.round(act, C_BG2, 14, feedbackColor));
+        tvSol.setVisibility(View.VISIBLE);
+        updateProgress();
 
-        // 下一题按钮
-        navBar.removeAllViews();
-        TextView next = new TextView(act);
         boolean last = idx + 1 >= queue.size();
-        next.setText(last ? "看结果" : "下一题");
-        next.setTextSize(16);
-        next.setTextColor(C_FG);
-        next.setTypeface(Typeface.DEFAULT_BOLD);
-        next.setGravity(Gravity.CENTER);
-        next.setPadding(0, dp(15), 0, dp(15));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(C_BG3);
-        g.setCornerRadius(dp(13));
-        next.setBackground(g);
-        next.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                idx++;
-                if (idx >= queue.size()) finish(); else render();
-            }
+        TextView next = StudyUI.primary(act, last ? "查看结果" : "下一题");
+        next.setOnClickListener(v -> {
+            idx++;
+            if (idx >= queue.size()) finish(); else render();
         });
         navBar.addView(next, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private void paint(TextView v, int color) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(C_BG3);
-        g.setCornerRadius(dp(12));
-        g.setStroke(dp(2), color);
-        v.setBackground(g);
-        v.setTextColor(color);
+    private void paint(TextView view, int color, String label) {
+        view.setBackground(StudyUI.round(act, C_BG3, 13, color));
+        view.setTextColor(color);
+        view.setText(view.getText() + "\n" + label);
     }
 
     private void finish() {
         int total = queue.size();
         int pct = total == 0 ? 0 : (right * 100 / total);
-
-        LinearLayout done = new LinearLayout(act);
-        done.setOrientation(LinearLayout.VERTICAL);
-        done.setGravity(Gravity.CENTER);
-        done.setBackgroundColor(C_BG);
-
-        TextView big = new TextView(act);
-        big.setText(total + " 题做完");
-        big.setTextSize(22);
-        big.setTextColor(C_TEAL);
-        big.setTypeface(Typeface.DEFAULT_BOLD);
-        big.setGravity(Gravity.CENTER);
-        done.addView(big);
-
-        TextView sub = new TextView(act);
-        sub.setText("答对 " + right + " 题 · 正确率 " + pct + "%"
-                + (wrong.isEmpty() ? "" : "\n错的 " + wrong.size() + " 题已进错题本"));
-        sub.setTextSize(15);
-        sub.setTextColor(C_FG2);
-        sub.setGravity(Gravity.CENTER);
-        sub.setLineSpacing(dp(6), 1f);
-        sub.setPadding(dp(20), dp(14), dp(20), dp(28));
-        done.addView(sub);
-
-        TextView close = new TextView(act);
-        close.setText("完成");
-        close.setTextSize(16);
-        close.setTextColor(C_FG);
-        close.setTypeface(Typeface.DEFAULT_BOLD);
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(0, dp(15), 0, dp(15));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(C_BG3);
-        g.setCornerRadius(dp(13));
-        close.setBackground(g);
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); }
-        });
-        done.addView(close, new LinearLayout.LayoutParams(dp(180), dp(50)));
-
-        FrameLayout root = new FrameLayout(act);
-        root.setBackgroundColor(C_BG);
-        root.addView(done, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        dlg.setContentView(root);
+        String message = "答对 " + right + " 题 · 正确率 " + pct + "%"
+                + (wrong.isEmpty() ? "" : "\n" + wrong.size() + " 道错题已加入错题本");
+        dlg.setContentView(StudyUI.summary(act, "已完成 " + total + " 题", message, this::dismiss));
     }
 
     private void Toast(String s) {

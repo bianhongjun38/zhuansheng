@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -43,16 +45,14 @@ import java.util.Random;
  */
 public class EngView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAF;
-    private static final int C_AMBER = 0xFFE0A94A;
-    private static final int C_RED = 0xFFE05A54;
-    private static final int C_PURPLE = 0xFF7C6CF0;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_AMBER = StudyUI.AMBER;
+    private static final int C_RED = StudyUI.PINK;
 
     private final Activity act;
     private final Store store;
@@ -60,6 +60,8 @@ public class EngView {
 
     private List<EngTrain.W> all = new ArrayList<EngTrain.W>();
     private List<EngTrain.W> queue = new ArrayList<EngTrain.W>();
+    private List<EngTrain.W> roundPool;
+    private int roundLimit;
 
     /**
      * 逐词进度（v4 新增）。
@@ -125,45 +127,71 @@ public class EngView {
      * @param to    结束下标（含）；-1 表示到末尾
      */
     public void open(int from, int to, String title) {
-        this.title = title == null || title.isEmpty() ? "英语训练" : title;
         loadWords();
-        queue.clear();
-        int a = Math.max(1, from);
-        int b = to <= 0 ? all.size() : Math.min(to, all.size());
-        List<EngTrain.W> pool = new ArrayList<EngTrain.W>();
-        for (int i = a - 1; i < b && i < all.size(); i++) pool.add(all.get(i));
-        if (pool.isEmpty()) pool.addAll(all);
+        int first = Math.max(1, from);
+        int last = to <= 0 ? all.size() : to;
+        List<EngTrain.W> pool = new ArrayList<>();
+        for (EngTrain.W word : all) {
+            if (word.id >= first && word.id <= last) pool.add(word);
+        }
+        boolean scoped = from > 0 || to > 0;
+        startRound(pool, scoped ? pool.size() : ROUND_SIZE, title);
+    }
 
-        // 从候选池里按进度挑本轮要练的词。
-        // 入口传了区间（比如"练今天这批词"）就老老实实练这批，
-        // 只是批内按进度排序；全量入口才做整库挑选。
-        boolean scoped = (from > 0 || to > 0);
-        queue = pickByProgress(pool, scoped ? pool.size() : ROUND_SIZE);
-        if (queue.isEmpty()) queue.addAll(pool);
-        idx = 0;
-        right = 0;
-        wrong = 0;
-        roundStart = System.currentTimeMillis();
-        roundRev = "";
-        cur = null;
-        answered = null;
-        feedback = "";
+    /** 复习计划中的零基半开区间，重叠范围里的词只加入一次。 */
+    public void openReview(JSONArray ranges, String title) {
+        loadWords();
+        java.util.Set<EngTrain.W> selected = new java.util.LinkedHashSet<>();
+        if (ranges != null) {
+            for (int i = 0; i < ranges.length(); i++) {
+                JSONArray range = ranges.optJSONArray(i);
+                if (range == null || range.length() < 2) continue;
+                int first = Math.max(0, range.optInt(0, -1));
+                int last = range.optInt(1, -1);
+                for (EngTrain.W word : all) {
+                    int wordIndex = word.id - 1;
+                    if (wordIndex >= first && wordIndex < last) selected.add(word);
+                }
+            }
+        }
+        if (selected.isEmpty()) {
+            toast(all.isEmpty() ? "词库未加载" : "没有需要复习的单词");
+            return;
+        }
+        startRound(new ArrayList<>(selected), selected.size(), title);
+    }
+
+    /** 只练指定单词。 */
+    public void openList(List<String> words, String title) {
+        loadWords();
+        List<EngTrain.W> pool = new ArrayList<>();
+        for (EngTrain.W word : all) {
+            for (String wanted : words) {
+                if (word.w.equalsIgnoreCase(wanted)) {
+                    pool.add(word);
+                    break;
+                }
+            }
+        }
+        startRound(pool, pool.size(), title);
+    }
+
+    private void startRound(List<EngTrain.W> pool, int limit, String title) {
+        if (pool.isEmpty()) {
+            toast(all.isEmpty() ? "词库未加载" : "这组没有可练习的单词");
+            return;
+        }
+        this.title = title == null || title.isEmpty() ? "英语训练" : title;
+        roundPool = pool;
+        roundLimit = limit;
+        resetRound();
         build();
         next();
         dlg.show();
     }
 
-    /** 只练错题：传入单词列表。 */
-    public void openList(List<String> words, String title) {
-        this.title = title;
-        loadWords();
-        queue.clear();
-        for (EngTrain.W w : all) {
-            for (String s : words) {
-                if (w.w.equalsIgnoreCase(s)) { queue.add(w); break; }
-            }
-        }
-        if (queue.isEmpty()) queue.addAll(all);
+    private void resetRound() {
+        queue = pickByProgress(roundPool, roundLimit);
         idx = 0;
         right = 0;
         wrong = 0;
@@ -172,9 +200,6 @@ public class EngView {
         cur = null;
         answered = null;
         feedback = "";
-        build();
-        next();
-        dlg.show();
     }
 
     /**
@@ -282,98 +307,80 @@ public class EngView {
     private LinearLayout root;
     private LinearLayout cardBody;
     private TextView tvProgress;
+    private ProgressBar progress;
+    private ScrollView scroller;
+    private LinearLayout footer;
 
     private void build() {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
         root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
+        root.addView(StudyUI.header(act, title, () -> dlg.dismiss()));
+        tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
+        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
+        root.addView(tvProgress);
+        progress = StudyUI.progress(act);
+        StudyUI.addProgress(root, progress);
 
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(v -> dlg.dismiss());
-        top.addView(close);
-
-        TextView t = new TextView(act);
-        t.setText(title);
-        t.setTextSize(15);
-        t.setTextColor(C_FG);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(t, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvProgress = new TextView(act);
-        tvProgress.setTextSize(12);
-        tvProgress.setTextColor(C_FG3);
-        top.addView(tvProgress);
-        root.addView(top);
-
-        // 题型开关
+        HorizontalScrollView modeScroll = new HorizontalScrollView(act);
+        modeScroll.setHorizontalScrollBarEnabled(false);
+        modeScroll.setFillViewport(true);
         LinearLayout chips = new LinearLayout(act);
-        chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setPadding(dp(10), 0, dp(10), dp(8));
-        String[] names = {"英译中", "中译英", "拼写", "填空", "词性"};
-        for (int i = 0; i < 5; i++) {
-            final int m = i + 1;
-            final TextView chip = new TextView(act);
-            chip.setText(names[i]);
-            chip.setTextSize(11.5f);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(0, dp(6), 0, dp(6));
+        chips.setPadding(dp(14), 0, dp(14), dp(8));
+        String[] names = {"混合", "英译中", "中译英", "拼写", "填空", "词性"};
+        for (int i = 0; i < names.length; i++) {
+            final int mode = i;
+            TextView chip = StudyUI.button(act, names[i], C_BG2, C_FG2);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = dp(2); lp.rightMargin = dp(2);
-            chip.setLayoutParams(lp);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
             chip.setOnClickListener(v -> {
-                setOnlyMode(m);
-                renderChips(chips, names, m);
-                next();
+                int active = modes.length == 1 ? modes[0] : 0;
+                if (active == mode) return;
+                modes = mode == 0 ? new int[]{1, 2, 3, 4, 5} : new int[]{mode};
+                renderChips(chips);
+                if (answered == null && idx < queue.size()) next();
             });
-            chips.addView(chip);
+            chips.addView(chip, lp);
         }
-        renderChips(chips, names, modes.length == 1 ? modes[0] : 0);
-        root.addView(chips);
+        renderChips(chips);
+        modeScroll.addView(chips);
+        root.addView(modeScroll);
 
-        ScrollView sc = new ScrollView(act);
-        sc.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        scroller = new ScrollView(act);
+        scroller.setFillViewport(true);
         cardBody = new LinearLayout(act);
         cardBody.setOrientation(LinearLayout.VERTICAL);
-        cardBody.setPadding(dp(12), dp(4), dp(12), dp(24));
-        sc.addView(cardBody);
-        root.addView(sc);
+        cardBody.setPadding(dp(16), dp(2), dp(16), dp(12));
+        scroller.addView(cardBody);
+        root.addView(scroller, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        footer = new LinearLayout(act);
+        footer.setPadding(dp(16), dp(6), dp(16), dp(12));
+        footer.setVisibility(View.GONE);
+        root.addView(footer);
 
         dlg.setContentView(root);
     }
 
-    private void setOnlyMode(int m) {
-        modes = new int[]{m};
-    }
-
-    private void renderChips(LinearLayout chips, String[] names, int active) {
-        for (int i = 0; i < chips.getChildCount() && i < names.length; i++) {
-            TextView tv = (TextView) chips.getChildAt(i);
-            boolean on = (i + 1) == active;
-            tv.setTextColor(on ? C_BG : C_FG3);
-            tv.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(7));
-            g.setColor(on ? C_TEAL : C_BG2);
-            tv.setBackground(g);
+    private void renderChips(LinearLayout chips) {
+        int active = modes.length == 1 ? modes[0] : 0;
+        for (int i = 0; i < chips.getChildCount(); i++) {
+            TextView view = (TextView) chips.getChildAt(i);
+            boolean selected = i == active;
+            view.setSelected(selected);
+            view.setTextColor(selected ? C_BG : C_FG2);
+            view.setBackground(StudyUI.touch(act, selected ? StudyUI.MINT : C_BG2, 12, StudyUI.LINE));
         }
     }
 
     // ── 下一题 ────────────────────────────────────────────
     private void next() {
         if (queue.isEmpty()) return;
+        scroller.scrollTo(0, 0);
         if (idx >= queue.size()) {
             renderSummary();
             return;
@@ -402,17 +409,14 @@ public class EngView {
 
     private void renderQuestion() {
         cardBody.removeAllViews();
-        tvProgress.setText((idx + 1) + " / " + queue.size()
-                + "　✓" + right + " ✗" + wrong);
+        footer.removeAllViews();
+        footer.setVisibility(View.GONE);
+        tvProgress.setText("第 " + (idx + 1) + " / " + queue.size() + " 题   ·   答对 " + right);
+        progress.setMax(queue.size());
+        progress.setProgress(idx + (answered == null ? 0 : 1));
 
         // 题干卡
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(C_BG2);
-        card.setBackground(g);
-        card.setPadding(dp(14), dp(14), dp(14), dp(16));
+        LinearLayout card = StudyUI.panel(act);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
@@ -420,14 +424,14 @@ public class EngView {
 
         TextView modeTag = new TextView(act);
         modeTag.setText(EngTrain.modeName(cur.mode));
-        modeTag.setTextSize(11);
+        modeTag.setTextSize(12);
         modeTag.setTextColor(C_TEAL);
         modeTag.setTypeface(Typeface.DEFAULT_BOLD);
         card.addView(modeTag);
 
         TextView sub2 = new TextView(act);
         sub2.setText(EngTrain.modeHint(cur.mode));
-        sub2.setTextSize(11);
+        sub2.setTextSize(13);
         sub2.setTextColor(C_FG3);
         sub2.setPadding(0, dp(2), 0, dp(10));
         card.addView(sub2);
@@ -481,10 +485,10 @@ public class EngView {
             // 已作答：正确答案标绿，选错的标红
             if (answered != null) {
                 if (i == cur.answer) {
-                    bg.setColor(0xFF1E3A34);
+                    bg.setColor(StudyUI.GREEN_SURFACE);
                     b.setTextColor(C_TEAL);
                 } else if (i == picked) {
-                    bg.setColor(0xFF3A2020);
+                    bg.setColor(StudyUI.PINK_SURFACE);
                     b.setTextColor(C_RED);
                 } else {
                     bg.setColor(C_BG2);
@@ -493,7 +497,14 @@ public class EngView {
             } else {
                 bg.setColor(C_BG2);
             }
-            b.setBackground(bg);
+            if (answered == null) {
+                b.setBackground(StudyUI.touch(act, C_BG2, 13, StudyUI.LINE));
+                b.setMinHeight(dp(48));
+            } else {
+                b.setBackground(bg);
+                if (i == cur.answer) b.setText(b.getText() + "\n正确答案");
+                else if (i == picked) b.setText(b.getText() + "\n你的答案");
+            }
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -523,12 +534,13 @@ public class EngView {
     private void renderInput() {
         EditText et = new EditText(act);
         et.setHint(cur.mode == EngTrain.M_SPELL ? "敲出这个单词" : "填这一空");
-        et.setHintTextColor(0xFF4E5565);
+        et.setHintTextColor(StudyUI.MUTED);
         et.setTextColor(C_FG);
         et.setTextSize(17);
-        et.setBackgroundColor(C_BG2);
+        et.setBackground(StudyUI.field(act));
         et.setPadding(dp(14), dp(12), dp(14), dp(12));
         et.setSingleLine(true);
+        et.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         // ── 关掉输入法的「自作聪明」 ────────────────────────
         // 默认 TYPE_CLASS_TEXT 在两个地方会替学生改答案：
         //   ① TYPE_TEXT_FLAG_CAP_SENTENCES 会自动把首字母大写；
@@ -553,24 +565,17 @@ public class EngView {
         cardBody.addView(et);
 
         if (answered == null) {
-            TextView go = new TextView(act);
-            go.setText("确认");
-            go.setTextSize(14);
-            go.setTextColor(C_BG);
-            go.setTypeface(Typeface.DEFAULT_BOLD);
-            go.setGravity(Gravity.CENTER);
-            go.setPadding(0, dp(11), 0, dp(11));
-            GradientDrawable gg = new GradientDrawable();
-            gg.setCornerRadius(dp(10));
-            gg.setColor(C_TEAL);
-            go.setBackground(gg);
+            TextView go = StudyUI.primary(act, "提交答案");
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(10);
             go.setLayoutParams(lp);
             go.setOnClickListener(v -> {
                 String in = et.getText().toString();
-                if (EngTrain.norm(in).isEmpty()) return;
+                if (EngTrain.norm(in).isEmpty()) {
+                    et.setError("请输入答案");
+                    return;
+                }
                 typedText = in;                 // 原样留底，用于回显
                 verdict = EngTrain.judgeText(cur, in);
                 answered = cur;
@@ -581,7 +586,14 @@ public class EngView {
                 }
                 feedback = verdict == EngTrain.J_NEAR
                         ? EngTrain.nearHint(cur.answerText, in) : "";
+                android.view.inputmethod.InputMethodManager keyboard =
+                        (android.view.inputmethod.InputMethodManager) act.getSystemService(Activity.INPUT_METHOD_SERVICE);
+                if (keyboard != null) keyboard.hideSoftInputFromWindow(et.getWindowToken(), 0);
                 renderQuestion();
+            });
+            et.setOnEditorActionListener((v, action, event) -> {
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+                return go.performClick();
             });
             cardBody.addView(go);
         }
@@ -614,6 +626,7 @@ public class EngView {
             head.setTextColor(C_RED);
         }
         head.setTextSize(15);
+        head.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         head.setTypeface(Typeface.DEFAULT_BOLD);
         c.addView(head);
 
@@ -658,36 +671,25 @@ public class EngView {
         }
         cardBody.addView(c);
 
-        TextView nxt = new TextView(act);
-        nxt.setText(idx + 1 >= queue.size() ? "看总结" : "下一题 ›");
-        nxt.setTextSize(14);
-        nxt.setTextColor(C_BG);
-        nxt.setTypeface(Typeface.DEFAULT_BOLD);
-        nxt.setGravity(Gravity.CENTER);
-        nxt.setPadding(0, dp(12), 0, dp(12));
-        GradientDrawable gg = new GradientDrawable();
-        gg.setCornerRadius(dp(10));
-        gg.setColor(C_TEAL);
-        nxt.setBackground(gg);
+        TextView nxt = StudyUI.primary(act, idx + 1 >= queue.size() ? "查看总结" : "下一题");
         nxt.setOnClickListener(v -> {
             idx++;
             next();
         });
-        cardBody.addView(nxt);
+        footer.addView(nxt, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        footer.setVisibility(View.VISIBLE);
     }
 
     // ── 结算 ──────────────────────────────────────────────
     private void renderSummary() {
         cardBody.removeAllViews();
-        tvProgress.setText("已完成");
+        tvProgress.setText("练习结束");
+        progress.setProgress(progress.getMax());
+        footer.removeAllViews();
+        footer.setVisibility(View.GONE);
 
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(C_BG2);
-        c.setBackground(g);
-        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout c = StudyUI.panel(act);
         c.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -697,8 +699,8 @@ public class EngView {
 
         TextView t = new TextView(act);
         int total = right + wrong;
-        t.setText("这一轮做完了");
-        t.setTextSize(18);
+        t.setText(total == 0 ? "这批词没有可用题目" : "这一轮做完了");
+        t.setTextSize(23);
         t.setTextColor(C_FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         c.addView(t);
@@ -723,40 +725,14 @@ public class EngView {
         }
         cardBody.addView(c);
 
-        TextView again = new TextView(act);
-        again.setText("再来一轮");
-        again.setTextSize(14);
-        again.setTextColor(C_BG);
-        again.setTypeface(Typeface.DEFAULT_BOLD);
-        again.setGravity(Gravity.CENTER);
-        again.setPadding(0, dp(12), 0, dp(12));
-        GradientDrawable gg = new GradientDrawable();
-        gg.setCornerRadius(dp(10));
-        gg.setColor(C_TEAL);
-        again.setBackground(gg);
+        TextView again = StudyUI.primary(act, "再练一轮");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(12);
         again.setLayoutParams(lp);
         again.setOnClickListener(v -> {
-            // ⚠ 以前这里只是把 idx 归零、原样再走一遍同一批词。
-            // 配合"每次进门都从 a 开始"，用户看到的就是无穷无尽的同一批词。
-            // 现在按最新进度重挑一批 —— 刚才答对的排后面，答错的优先回来。
-            int keepRight = right, keepWrong = wrong;
-            List<EngTrain.W> next = pickByProgress(all, ROUND_SIZE);
-            if (next.isEmpty()) next.addAll(all);
-            queue = next;
-            idx = 0;
-            right = 0;
-            wrong = 0;
-            // 新一轮必须重置计时和指纹，否则第二轮会继承第一轮的用时
-            roundStart = System.currentTimeMillis();
-            roundRev = "";
+            resetRound();
             next();
-            // 上一轮的对错已经进进度表，这里不再叠加显示
-            if (keepRight + keepWrong > 0) {
-                tvProgress.setText("新一轮 " + queue.size() + " 词");
-            }
         });
         cardBody.addView(again);
     }

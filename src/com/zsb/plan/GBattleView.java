@@ -3,12 +3,15 @@ package com.zsb.plan;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -24,19 +27,19 @@ import java.util.Random;
  */
 public class GBattleView extends LinearLayout {
 
-    private static final int C_BG     = 0xFF14161C;
-    private static final int C_BG2    = 0xFF1C1F27;
-    private static final int C_BG3    = 0xFF262A34;
-    private static final int C_LINE   = 0xFF2C313C;
-    private static final int C_FG     = 0xFFE8EAF0;
-    private static final int C_FG2    = 0xFFA8AEBC;
-    private static final int C_FG3    = 0xFF6B7282;
-    private static final int C_PURPLE = 0xFF7C6CF0;
-    private static final int C_TEAL   = 0xFF2FA8A0;
-    private static final int C_ORANGE = 0xFFE0873F;
-    private static final int C_GREEN  = 0xFF4BBF8A;
-    private static final int C_RED    = 0xFFE05B5B;
-    private static final int C_AMBER  = 0xFFE0A94A;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_LINE = StudyUI.LINE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_PURPLE = StudyUI.MINT;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_ORANGE = StudyUI.PEACH;
+    private static final int C_GREEN = 0xFF8CDFAB;
+    private static final int C_RED = StudyUI.PINK;
+    private static final int C_AMBER = StudyUI.AMBER;
 
     private final GStore store;
     private final GameData data;
@@ -45,7 +48,11 @@ public class GBattleView extends LinearLayout {
 
     private GBattle battle;
     private GSprite sprite;
-    private LinearLayout stage, handRow, optRow;
+    private LinearLayout handRow, optRow;
+    private ScrollView battleScroll;
+    private TextView handHeading, tvEnergy, tvTurn, logButton, tvEnemyName;
+    private ProgressBar enemyHealth;
+    private GQuiz.Q lastRenderedQuestion;
 
     /**
      * 保牌区：本回合已保下来的牌单独显示在这里。
@@ -58,6 +65,8 @@ public class GBattleView extends LinearLayout {
     /** 保牌区上方的标题条，没保牌时整块隐藏。 */
     private LinearLayout keptBox;
     private TextView tvMsg, tvEnemyHp, tvPlayerHp, tvIntent, tvResonance;
+    /** 敌人技能条：把「回声」「荆棘」这类机制写在血量下面。没有技能就隐藏。 */
+    private TextView tvSkill;
 
     /** 战报：每回合发生的事都记在这，点战报条可看全部。 */
     private final java.util.ArrayList<String> log = new java.util.ArrayList<>();
@@ -123,174 +132,148 @@ public class GBattleView extends LinearLayout {
     // ── 布局 ─────────────────────────────────────────────
 
     private void build() {
-        removeAllViews();
+        FrameLayout frame = new FrameLayout(getContext());
+        battleScroll = new ScrollView(getContext());
+        battleScroll.setFillViewport(true);
+        battleScroll.setClipToPadding(false);
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(VERTICAL);
+        column.setPadding(dp(16), dp(4), dp(16), dp(16));
+        battleScroll.addView(column);
+        frame.addView(battleScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 敌人区
-        LinearLayout top = new LinearLayout(getContext());
-        top.setOrientation(VERTICAL);
-        top.setGravity(Gravity.CENTER_HORIZONTAL);
-        top.setBackgroundColor(C_BG2);
-        top.setPadding(dp(14), dp(10), dp(14), dp(8));
+        LinearLayout top = panel();
+        LinearLayout arena = new LinearLayout(getContext());
+        arena.setGravity(Gravity.CENTER_VERTICAL);
+        arena.setClipChildren(false);
+        LinearLayout enemy = new LinearLayout(getContext());
+        enemy.setOrientation(VERTICAL);
+        tvEnemyName = StudyUI.text(getContext(), "", 20, C_FG, true);
+        enemy.addView(tvEnemyName);
+        tvEnemyHp = tv("", 12, C_FG2);
+        enemy.addView(tvEnemyHp);
+        enemyHealth = StudyUI.progress(getContext());
+        enemyHealth.setProgressTintList(ColorStateList.valueOf(C_ORANGE));
+        LinearLayout.LayoutParams healthSize = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+        healthSize.topMargin = dp(4);
+        healthSize.bottomMargin = dp(6);
+        enemy.addView(enemyHealth, healthSize);
+        tvIntent = tv("", 12, C_AMBER);
+        enemy.addView(tvIntent);
+        arena.addView(enemy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         sprite = new GSprite(getContext());
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(150), dp(150));
-        sprite.setLayoutParams(sp);
-        top.addView(sprite);
+        sprite.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams spriteSize = new LinearLayout.LayoutParams(dp(86), dp(86));
+        spriteSize.leftMargin = dp(8);
+        arena.addView(sprite, spriteSize);
+        top.addView(arena);
 
-        tvEnemyHp = tv("", 13, C_FG2);
-        tvEnemyHp.setGravity(Gravity.CENTER);
-        top.addView(tvEnemyHp);
-
-        // 台词气泡：答对时怪物用这个词的中文说一句
-        tvSpeak = tv("", 12.5f, C_FG);
-        tvSpeak.setGravity(Gravity.CENTER);
-        tvSpeak.setPadding(dp(10), dp(5), dp(10), dp(5));
-        tvSpeak.setBackground(round(0xFF2B303B, 10, 0xFF3A4152));
-        LinearLayout.LayoutParams skp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        skp.topMargin = dp(5);
-        tvSpeak.setLayoutParams(skp);
-        tvSpeak.setVisibility(GONE);
+        tvSkill = notice(C_AMBER, 0xFF332C20);
+        tvSpeak = notice(C_FG, C_BG3);
+        tvResonance = notice(C_PURPLE, StudyUI.GREEN_SURFACE);
+        top.addView(tvSkill);
         top.addView(tvSpeak);
-
-        tvIntent = tv("", 12, C_AMBER);
-        tvIntent.setGravity(Gravity.CENTER);
-        tvIntent.setPadding(0, dp(3), 0, 0);
-        top.addView(tvIntent);
-
-        // 共鸣槽：只在这一槽有词时出现
-        tvResonance = tv("", 12, C_PURPLE);
-        tvResonance.setGravity(Gravity.CENTER);
-        tvResonance.setPadding(dp(8), dp(4), dp(8), dp(4));
-        tvResonance.setBackground(round(0xFF2A2440, 8, C_PURPLE));
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = dp(5);
-        tvResonance.setLayoutParams(rp);
-        tvResonance.setVisibility(GONE);
         top.addView(tvResonance);
+        column.addView(top);
 
-        addView(top);
+        midRow = panel();
+        LinearLayout stats = new LinearLayout(getContext());
+        tvPlayerHp = statColumn(stats, "生命");
+        tvEnergy = statColumn(stats, "能量");
+        tvTurn = statColumn(stats, "回合");
+        midRow.addView(stats);
 
-        // 玩家血条 + 受击表现
-        //
-        // 三层结构（原方案只有一层纯文字，受击时只是数字跳变，看不出打了多少）：
-        //   底槽（深色）→ 红色残影条（滞后追赶）→ 真实血量条（绿色）
-        // 残影留在原位、真实条立刻缩短，两者之间的红块就是"这一下掉了多少"。
-        midRow = new LinearLayout(getContext());
-        midRow.setOrientation(VERTICAL);
-        midRow.setPadding(dp(14), dp(8), dp(14), dp(8));
-
-        LinearLayout hpLine = new LinearLayout(getContext());
-        hpLine.setOrientation(HORIZONTAL);
-        hpLine.setGravity(Gravity.CENTER_VERTICAL);
-        tvPlayerHp = tv("", 13, C_FG);
-        hpLine.addView(tvPlayerHp);
-        midRow.addView(hpLine);
-
-        android.widget.FrameLayout bar = new android.widget.FrameLayout(getContext());
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(9));
-        bp.topMargin = dp(5);
-        bar.setLayoutParams(bp);
-        bar.setBackground(round(0xFF22252E, 5, 0));
-
-        // 残影条（红）—— 先加，画在底层
+        FrameLayout bar = new FrameLayout(getContext());
+        LinearLayout.LayoutParams barSize = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        barSize.topMargin = dp(8);
+        bar.setBackground(round(C_BG3, 4, 0));
         hpTrailBar = new View(getContext());
-        hpTrailBar.setBackground(round(0xFFE05B5B, 5, 0));
-        bar.addView(hpTrailBar, new android.widget.FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // 真实血量条（绿）—— 后加，盖在残影之上
+        hpTrailBar.setBackground(round(C_RED, 4, 0));
+        bar.addView(hpTrailBar, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
         hpFillBar = new View(getContext());
-        hpFillBar.setBackground(round(C_GREEN, 5, 0));
-        bar.addView(hpFillBar, new android.widget.FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        midRow.addView(bar);
-        addView(midRow);
-
-        // 血条宽度要等布局完成才知道，post 一次补同步
-        bar.post(new Runnable() {
-            @Override public void run() {
-                hpBarMaxW = Math.max(1, bar.getWidth());
+        hpFillBar.setBackground(round(C_GREEN, 4, 0));
+        bar.addView(hpFillBar, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        midRow.addView(bar, barSize);
+        column.addView(midRow);
+        bar.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL) {
+                hpBarMaxW = Math.max(1, r - l);
                 syncHpBar();
             }
         });
 
-        // 战报条：点开看完整日志（答对/答错/触发效果/增减益都在这）
+        LinearLayout report = new LinearLayout(getContext());
+        report.setGravity(Gravity.CENTER_VERTICAL);
         tvMsg = tv("", 12.5f, C_FG2);
-        tvMsg.setPadding(dp(10), dp(6), dp(10), dp(6));
-        tvMsg.setBackground(round(C_BG3, 9, 0));
-        tvMsg.setOnClickListener(v -> showLog());
-        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mp.leftMargin = dp(12); mp.rightMargin = dp(12); mp.bottomMargin = dp(4);
-        tvMsg.setLayoutParams(mp);
-        addView(tvMsg);
+        tvMsg.setPadding(0, 0, dp(8), 0);
+        tvMsg.setLineSpacing(dp(2), 1f);
+        tvMsg.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        report.addView(tvMsg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logButton = StudyUI.button(getContext(), "战报", C_BG2, C_FG);
+        logButton.setOnClickListener(v -> showLog());
+        report.addView(logButton);
+        column.addView(report);
 
-        // 手牌区：横向滑动。5 张卡共 560dp 远超屏宽（本机 1264px/560dpi≈361dp），
-        // 原来用纵向 ScrollView 装横向排列的卡 → 横向溢出且滑不动，
-        // 第 4 张起被裁在屏幕外。改成 HorizontalScrollView 才能滑完全部。
-        android.widget.HorizontalScrollView hs =
-                new android.widget.HorizontalScrollView(getContext());
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.setFillViewport(false);
+        optRow = panel();
+        ((LinearLayout.LayoutParams) optRow.getLayoutParams()).topMargin = dp(6);
+        column.addView(optRow);
+
+        handHeading = StudyUI.text(getContext(), "", 15, C_FG, true);
+        handHeading.setPadding(0, dp(10), 0, dp(5));
+        column.addView(handHeading);
         handRow = new LinearLayout(getContext());
-        handRow.setOrientation(HORIZONTAL);
-        handRow.setPadding(dp(10), dp(4), dp(10), dp(8));
-        hs.addView(handRow);
-        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        hs.setLayoutParams(hp);
-        addView(hs);
+        handRow.setOrientation(VERTICAL);
+        column.addView(handRow);
 
-        // 保牌区：默认隐藏，只有 kept 非空时才出现（见 renderHand）。
-        // 放在手牌下方、选项区上方 —— 玩家先看到"手里还有什么"，
-        // 再看到"已经留住了什么"，最后才是按钮。
         keptBox = new LinearLayout(getContext());
         keptBox.setOrientation(VERTICAL);
-        keptBox.setPadding(dp(10), 0, dp(10), dp(2));
         keptBox.setVisibility(GONE);
-        addView(keptBox);
+        column.addView(keptBox);
 
-        android.widget.HorizontalScrollView khs =
-                new android.widget.HorizontalScrollView(getContext());
-        khs.setHorizontalScrollBarEnabled(false);
-        keptRow = new LinearLayout(getContext());
-        keptRow.setOrientation(HORIZONTAL);
-        keptRow.setPadding(0, dp(2), 0, dp(2));
-        khs.addView(keptRow);
-        keptBox.addView(khs);
-
-        // 选项区（答题 / 阶段按钮都放这）
-        optRow = new LinearLayout(getContext());
-        optRow.setOrientation(VERTICAL);
-        optRow.setPadding(dp(10), dp(6), dp(10), dp(12));
-        optRow.setBackgroundColor(C_BG2);
-        addView(optRow);
-
-        stage = new LinearLayout(getContext());
-        stage.setOrientation(VERTICAL);
-        stage.setPadding(dp(14), dp(8), dp(14), dp(4));
-        addView(stage);
-
-        // 受击闪红层：盖在最上层，平时不可见、不接收触摸。
-        //
-        // GBattleView 本身是 LinearLayout，没法"叠"东西；这里把一个
-        // FrameLayout 作为最后一层加进来，闪红层放在其中，靠 match_parent
-        // 铺满整个战斗区，就能实现全屏闪红。
-        android.widget.FrameLayout flashHost = new android.widget.FrameLayout(getContext());
-        flashHost.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0));   // 高度 0，只做覆盖宿主
         flashView = new View(getContext());
-        flashView.setBackgroundColor(0xFFFF3B3B);
+        flashView.setBackgroundColor(C_RED);
         flashView.setAlpha(0f);
-        flashView.setClickable(false);
-        flashView.setFocusable(false);
-        flashView.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        flashView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         flashView.setVisibility(GONE);
-        flashHost.addView(flashView);
-        addView(flashHost);
+        frame.addView(flashView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private LinearLayout panel() {
+        LinearLayout panel = StudyUI.panel(getContext());
+        panel.setPadding(dp(12), dp(9), dp(12), dp(9));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(8);
+        panel.setLayoutParams(params);
+        return panel;
+    }
+
+    private TextView notice(int text, int background) {
+        TextView notice = tv("", 12, text);
+        notice.setPadding(dp(8), dp(5), dp(8), dp(5));
+        notice.setBackground(round(background, 9, 0));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        size.topMargin = dp(5);
+        notice.setLayoutParams(size);
+        notice.setVisibility(GONE);
+        return notice;
+    }
+
+    private TextView statColumn(LinearLayout row, String label) {
+        LinearLayout group = new LinearLayout(getContext());
+        group.setOrientation(VERTICAL);
+        group.addView(tv(label, 11.5f, C_FG3));
+        TextView value = StudyUI.text(getContext(), "", 16, C_FG, true);
+        group.addView(value);
+        row.addView(group, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return value;
     }
 
     // ── 排行榜埋点 ────────────────────────────────────────
@@ -325,13 +308,19 @@ public class GBattleView extends LinearLayout {
     private void render() {
         if (battle == null) return;
 
-        tvEnemyHp.setText(battle.enemy == null ? "敌人"
-                : battle.enemy.name + "  " + battle.enemyHp + " / " + battle.enemyMaxHp);
-        // 不再显示 Lv.：等级等于层数，顶栏已经写了第几层。
-        // 加成体现在能量上限和伤害里，玩家能感觉到变强，不需要一个重复的数字。
-        tvPlayerHp.setText("生命 " + battle.playerHp + " / " + battle.playerMaxHp
-                + "    能量 " + battle.energy + " / " + battle.energyMax
-                + "    回合 " + battle.turn);
+        tvEnemyName.setText(battle.enemy == null ? "对手" : battle.enemy.name);
+        tvEnemyHp.setText("生命 " + Math.max(0, battle.enemyHp) + " / " + battle.enemyMaxHp);
+        enemyHealth.setMax(Math.max(1, battle.enemyMaxHp));
+        enemyHealth.setProgress(battle.enemyHp);
+        String skill = GameData.skillName(battle.enemySkill);
+        tvSkill.setVisibility(skill.isEmpty() ? GONE : VISIBLE);
+        tvSkill.setText(skill + " · " + GameData.skillHint(battle.enemySkill));
+
+        tvPlayerHp.setText(Math.max(0, battle.playerHp) + " / " + battle.playerMaxHp);
+        tvPlayerHp.setTextColor(battle.playerHp * 100 < battle.playerMaxHp * 30 ? C_RED : C_FG);
+        tvEnergy.setText(battle.energy + " / " + battle.energyMax);
+        tvEnergy.setTextColor(C_PURPLE);
+        tvTurn.setText(String.valueOf(battle.turn));
         syncHpBar();
 
         // 敌人意图：必须说真话。
@@ -348,11 +337,10 @@ public class GBattleView extends LinearLayout {
             if (left < 1) left = 1;
             int atk = enemyAtk();
             if (left <= 1) {
-                tvIntent.setText("⚔ 本回合结束时攻击 " + atk + " 伤害");
+                tvIntent.setText("回合结束时攻击 · " + atk + " 伤害");
                 tvIntent.setTextColor(C_RED);
             } else {
-                tvIntent.setText("⏳ 蓄力中 · 还需 " + (left - 1) + " 回合"
-                        + "（届时攻击 " + atk + "）");
+                tvIntent.setText("蓄力 " + (left - 1) + " 回合 · " + atk + " 伤害");
                 tvIntent.setTextColor(C_AMBER);
             }
         }
@@ -363,17 +351,14 @@ public class GBattleView extends LinearLayout {
         // 战报条优先显示最近一次操作结果，其次才是引擎消息
         String line = flash != null && !flash.isEmpty() ? flash : battle.lastMsg;
         if (line == null) line = "";
-        tvMsg.setText(line + "\n▸ 点这里看完整战报（" + log.size() + " 条）");
-
-        // ── 不再一进战斗就自动出题 ─────────────────────────
-        //
-        // 旧流程是 renderOptions() 里无条件 ensureQuestion()，于是「攻击阶段」
-        // 永远挂着 pendingQ，玩家只能答题、不能保牌 —— 而保牌是花 2 能量的
-        // 战术动作，本来应该和攻击交替使用。结果保牌按钮被 renderQuiz() 的
-        // 提前 return 整个吃掉，一回合内选定攻击之后就再也点不到保牌。
-        // 现在出题改成**玩家点「攻击」才触发**，攻击与保牌才能一来一回。
+        tvMsg.setText(line.isEmpty() ? "选择本回合的行动。" : line);
+        logButton.setContentDescription("打开战报，" + log.size() + " 条记录");
         renderHand();
         renderOptions();
+        if (pendingQ != lastRenderedQuestion) {
+            lastRenderedQuestion = pendingQ;
+            battleScroll.post(() -> battleScroll.scrollTo(0, 0));
+        }
 
         if (battle.phase == GBattle.PHASE_WIN) {
             // 胜利时怪物死亡，定格在最后一帧（fallback=null 不回待机）
@@ -388,8 +373,20 @@ public class GBattleView extends LinearLayout {
 
     private void renderHand() {
         handRow.removeAllViews();
-        for (final GCard c : battle.hand) {
-            handRow.addView(cardView(c, true));
+        handHeading.setText("手牌 · " + battle.hand.size() + " 张");
+        int columns = getResources().getDisplayMetrics().widthPixels >= dp(390) ? 3 : 2;
+        LinearLayout row = null;
+        for (int i = 0; i < battle.hand.size(); i++) {
+            if (i % columns == 0) {
+                row = new LinearLayout(getContext());
+                row.setPadding(0, 0, 0, dp(7));
+                row.setWeightSum(columns);
+                handRow.addView(row);
+            }
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i % columns != columns - 1) size.rightMargin = dp(7);
+            row.addView(cardView(battle.hand.get(i), true), size);
         }
         if (battle.hand.isEmpty()) {
             TextView t = tv("手牌空了", 12, C_FG3);
@@ -457,7 +454,7 @@ public class GBattleView extends LinearLayout {
 
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(dp(9));
-        g.setColor(0xFF1F3040);
+        g.setColor(C_BG3);
         g.setStroke(dp(1), C_TEAL);
         box.setBackground(g);
 
@@ -504,7 +501,7 @@ public class GBattleView extends LinearLayout {
         box.setPadding(dp(9), dp(9), dp(9), dp(9));
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(dp(11));
-        g.setColor(c.isAdverb() ? 0xFF2A2440 : C_BG3);
+        g.setColor(c.isAdverb() ? StudyUI.GREEN_SURFACE : C_BG2);
         // 多义项词（熟词僻义候选）用紫色粗描边标出来。这是「这张牌可以过载」
         // 的唯一视觉线索 —— 不标的话玩家永远不知道哪张牌值得赌，
         // 机制等于不存在。描边宽 2dp 而不是 1dp，才在深色底上看得出来。
@@ -516,13 +513,7 @@ public class GBattleView extends LinearLayout {
         }
         box.setBackground(g);
 
-        // 卡宽 = 屏宽的三分之一，保证一屏恰好看到 3 张、左右露边提示可滑
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int cardW = Math.max(dp(92), (screenW - dp(40)) / 3);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(cardW,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(8);
-        box.setLayoutParams(lp);
+        box.setMinimumHeight(dp(56));
 
         TextView en = tv(c.en, 13.5f, C_FG);
         en.setTypeface(Typeface.DEFAULT_BOLD);
@@ -562,7 +553,7 @@ public class GBattleView extends LinearLayout {
             box.addView(tip);
         }
 
-        if (clickable && pendingQ != null) {
+        if (clickable && pendingQ != null && (pendingQ.options == null || c.isAdverb())) {
             // 敌人已经出题：点牌即作答。答对打出这张，答错弃掉这张。
             box.setOnClickListener(v -> answerCard(c));
         } else if (clickable && battle.phase == GBattle.PHASE_PLAY && c.isAdverb()) {
@@ -576,6 +567,10 @@ public class GBattleView extends LinearLayout {
                     render();
                 }
             });
+        }
+        if (box.isClickable()) {
+            box.setFocusable(true);
+            box.setForeground(StudyUI.touch(getContext(), Color.TRANSPARENT, 11, 0));
         }
         return box;
     }
@@ -642,106 +637,94 @@ public class GBattleView extends LinearLayout {
 
         switch (battle.phase) {
             case GBattle.PHASE_CHOOSE:
-                // 一点「攻击」就直接出题，不要再让玩家点第二下。
-                // 每回合都从 PHASE_CHOOSE 开始，如果这里只切阶段不出题，
-                // 玩家会觉得第一下点击没反应 —— 白白多一次交互。
-                optRow.addView(bigBtn("⚔ 攻击 · 出牌打人", C_PURPLE, () -> {
+                optRow.addView(actionTitle("本回合行动"));
+                optRow.addView(bigBtn("答题攻击", C_PURPLE, () -> {
                     battle.chooseAttack();
                     askQuestion();
                     render();
                 }));
-                optRow.addView(bigBtn("保牌 · 花 " + GBattle.keepEnergyCost
-                        + " 能量留 2 张（余 " + battle.energy + "）", C_TEAL, () -> {
-                    if (!battle.chooseKeep()) {
-                        flash = "能量不足，保牌需要 " + GBattle.keepEnergyCost + " 点";
-                        addLog(flash, C_AMBER);
-                    }
-                    render();
-                }));
+                addSecondaryActions(optRow, keepButton(), smallBtn("直接攻击",
+                        this::attackDirect));
                 addItemBar(optRow);
-                optRow.addView(smallBtn("直接攻击（不答题）", () -> {
-                    // attackDirect() 内部会 endTurn()，也就是敌人同样会打你一下。
-                    // 原来直接调它再 render()，敌人这一下的动作完全看不见。
-                    int hp0 = battle.enemyHp;
-                    int myHp0 = battle.playerHp;
-                    int dealt = battle.attackDirect();
-                    flash = "【直接攻击】造成 " + dealt + " 伤害";
-                    addLog(flash, C_TEAL);
-                    if (battle.over()) { render(); return; }
-                    // 敌人反击
-                    if (battle.playerHp < myHp0) {
-                        int took = myHp0 - battle.playerHp;
-                        addLog("▶ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                                + " 反击　你受到 " + took + " 伤害", C_RED);
-                        sprite.play("attack");
-                    } else {
-                        sprite.play("hurt");
-                    }
-                    render();
-                }));
                 break;
 
             case GBattle.PHASE_PLAY:
-                // 正在答题：只画题面，不画阶段按钮。
-                if (pendingQ != null) { renderQuiz(); return; }
-
-                // 手牌空了就一个按钮都不渲染会让界面死掉 —— 这正是「结束回合」
-                // 最需要出现的时候。
+                optRow.addView(actionTitle("本回合行动"));
                 if (battle.hand.isEmpty()) {
-                    optRow.addView(tv("手牌打空了 —— 结束回合继续", 12.5f, C_FG3));
+                    optRow.addView(tv("手牌已打完，可以结束回合。", 13, C_FG2));
                 } else if (!hasQuizableCard()) {
-                    optRow.addView(tv("手里只剩副词牌，直接打出去或结束回合",
-                            12.5f, C_FG3));
+                    optRow.addView(tv("点手牌使用副词，或结束回合。", 13, C_FG2));
                 }
-
-                // ── 攻击与保牌交替 ──────────────────────────
-                //
-                // 现在这两件事是并列的两个按钮，一回合内可以来回切：
-                //   打一张（−1 能量，答对才扣）→ 回来还能再选保牌
-                //   保一轮（−2 能量）→ 回来还能再攻击
-                // 唯一的限制是能量，不再是「先选哪个就锁死哪个」。
                 if (canAttackByEnergy() && hasQuizableCard()) {
-                    optRow.addView(bigBtn("⚔ 攻击 · 出牌打人（−1 能量）", C_PURPLE,
-                            () -> {
+                    optRow.addView(bigBtn("继续答题攻击 · 1 能量", C_PURPLE, () -> {
                         askQuestion();
                         render();
                     }));
                 }
-
-                // 保牌：花 2 能量挑牌留住。能量够就随时可以进来，
-                // 不设「每回合一次」，也不受「这回合打没打过」限制。
-                if (battle.energy >= GBattle.keepEnergyCost) {
-                    optRow.addView(bigBtn("🛡 保牌 · 花 " + GBattle.keepEnergyCost
-                            + " 能量留 " + data.keepLimit + " 张（余 " + battle.energy
-                            + "）", C_TEAL, () -> {
-                        if (!battle.chooseKeep()) {
-                            flash = "能量不足，保牌需要 " + GBattle.keepEnergyCost + " 点";
-                            addLog(flash, C_AMBER);
-                        }
-                        render();
-                    }));
-                } else {
-                    optRow.addView(tv("保牌需 " + GBattle.keepEnergyCost
-                            + " 能量，当前只剩 " + battle.energy + " 点", 11.5f, C_FG3));
-                }
-
+                addSecondaryActions(optRow, keepButton(), smallBtn("结束回合", this::advanceTurn));
                 addItemBar(optRow);
                 addUltimateButton(optRow);
-                optRow.addView(smallBtn("结束回合", () -> {
-                    advanceTurn();
-                }));
                 break;
 
             case GBattle.PHASE_KEEP:
-                optRow.addView(smallBtn("确定（本轮已保 " + battle.keptNow
-                        + " / " + data.keepLimit + " 张）", () -> {
-                    battle.endKeep(); render();
-                }));
+                optRow.addView(actionTitle("选择下回合保留的手牌"));
+                optRow.addView(tv("点选手牌，最多保留 " + data.keepLimit + " 张。", 13, C_FG2));
+                optRow.addView(bigBtn("确认保牌 · " + battle.keptNow + " / " + data.keepLimit,
+                        C_PURPLE, () -> { battle.endKeep(); render(); }));
                 break;
 
             default:
-                break;
+                optRow.setVisibility(GONE);
+                return;
         }
+        optRow.setVisibility(VISIBLE);
+    }
+
+    private TextView actionTitle(String title) {
+        TextView label = StudyUI.text(getContext(), title, 15, C_FG, true);
+        label.setPadding(0, 0, 0, dp(5));
+        return label;
+    }
+
+    private TextView keepButton() {
+        TextView result = smallBtn("保牌 · " + GBattle.keepEnergyCost + " 能量", () -> {
+            if (!battle.chooseKeep()) {
+                flash = "能量不足，保牌需要 " + GBattle.keepEnergyCost + " 点";
+                addLog(flash, C_AMBER);
+            }
+            render();
+        });
+        if (battle.energy < GBattle.keepEnergyCost) {
+            result.setEnabled(false);
+            result.setTextColor(C_FG3);
+        }
+        return result;
+    }
+
+    private void addSecondaryActions(LinearLayout parent, TextView first, TextView second) {
+        LinearLayout row = new LinearLayout(getContext());
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        left.rightMargin = dp(6);
+        row.addView(first, left);
+        row.addView(second, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        parent.addView(row);
+    }
+
+    private void attackDirect() {
+        int myHp0 = battle.playerHp;
+        int damage = battle.attackDirect();
+        flash = "直接攻击造成 " + damage + " 伤害";
+        addLog(flash, C_TEAL);
+        if (battle.over()) { render(); return; }
+        if (battle.playerHp < myHp0) {
+            int took = myHp0 - battle.playerHp;
+            addLog((battle.enemy == null ? "敌人" : battle.enemy.name) + " 反击，你受到 " + took + " 伤害", C_RED);
+            sprite.play("attack");
+            playerHurtFx(took);
+        } else {
+            sprite.play("hurt");
+        }
+        render();
     }
 
     // ── 答题 ─────────────────────────────────────────────
@@ -865,20 +848,21 @@ public class GBattleView extends LinearLayout {
     }
 
     private void renderQuiz() {
-        optRow.removeAllViews();
+        optRow.setVisibility(VISIBLE);
+        optRow.addView(actionTitle(pendingQ.options == null ? "词牌题" : "释义选择"));
 
         // 例句题句子长，字号要小一点，否则一个屏幕放不下
         boolean isExample = pendingQ.mode == 1;
         TextView q = tv(pendingQ.prompt, isExample ? 15 : 20, C_FG);
         q.setTypeface(Typeface.DEFAULT_BOLD);
-        q.setGravity(Gravity.CENTER);
+        q.setGravity(Gravity.START);
         q.setPadding(dp(4), dp(2), dp(4), 0);
         if (isExample) q.setLineSpacing(dp(3), 1f);
         optRow.addView(q);
 
         if (!pendingQ.sub.isEmpty()) {
             TextView s = tv(pendingQ.sub, 11.5f, C_FG3);
-            s.setGravity(Gravity.CENTER);
+            s.setGravity(Gravity.START);
             s.setPadding(dp(4), dp(3), dp(4), dp(8));
             optRow.addView(s);
         }
@@ -899,14 +883,15 @@ public class GBattleView extends LinearLayout {
             }
             for (int i = 0; i < pendingQ.options.length; i++) {
                 final int k = i;
-                TextView ob = optBtn(pendingQ.options[i], () -> answer(k));
+                TextView ob = optBtn((char) ('A' + i) + "  " + pendingQ.options[i], () -> answer(k));
                 if (k == cut) {
                     ob.setText("✗ " + pendingQ.options[i]);
-                    ob.setAlpha(0.35f);
+                    ob.setTextColor(C_FG3);
                     ob.setPaintFlags(ob.getPaintFlags()
                             | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
                     ob.setOnClickListener(null);   // 划掉的就是不能点
                     ob.setClickable(false);
+                    ob.setEnabled(false);
                 }
                 optRow.addView(ob);
             }
@@ -919,7 +904,7 @@ public class GBattleView extends LinearLayout {
             optRow.addView(tip);
         } else {
             // 其余题型：答案在手上，点牌作答
-            TextView tip = tv("▾ 点你手上对应的那张牌", 12, C_TEAL);
+            TextView tip = tv("在下面点选对应的手牌。", 13, C_TEAL);
             tip.setGravity(Gravity.CENTER);
             tip.setPadding(0, dp(6), 0, dp(2));
             optRow.addView(tip);
@@ -1076,6 +1061,22 @@ public class GBattleView extends LinearLayout {
         }
 
         boolean right = target != null && picked != null && picked.id.equals(target.id);
+        // ── 修饰包 P5（词汇塔报告缺陷 2 的判题侧一半）──────────────
+        //
+        // 同义保底经常把 vacant / hollow 这类同义对放进同一手，两张牌的
+        // firstSense 相同（都叫「空的」），释义题（mode 0/2）的题面对两张
+        // 同时成立。原来按卡牌全等判题，玩家点了另一张同义牌算冤枉错、
+        // 牌被弃掉 —— 认识这两个词的人反而被惩罚。
+        //
+        // 现在对 mode 0/2 补同义容差：点中的牌与题面（= target 的 firstSense）
+        // 同义即算对，并照常打出点中的那张（连锁/共鸣照常结算）。
+        // 出题侧已在 GQuiz.make() 优先挑「题面义唯一」的目标（修饰包 P1），
+        // 这里是双保险。mode 1 不适用：例句挖空本身保证全手牌唯一能填。
+        if (!right && picked != null && target != null
+                && (pendingQ.mode == 0 || pendingQ.mode == 2)) {
+            right = picked.isWord() && GQuiz.sameSensePublic(
+                    GQuiz.firstSensePublic(picked.cn), pendingQ.prompt);
+        }
         // style="pendingQ.mode == 4" 时记住考的是第几个义项，供 resolve() 结算用
         overloadIndex = (pendingQ.mode == 4) ? pendingQ.senseIndex : -1;
         resolve(picked, right);
@@ -1148,6 +1149,14 @@ public class GBattleView extends LinearLayout {
                 flash = "【攻击】" + c.en + "  造成 " + real + " 伤害"
                         + (battle.chain > 1 ? "（连锁 ×" + battle.chain + "）" : "");
                 addLog(flash, C_TEAL);
+                // 荆棘反弹：挂在「确定造成伤害」这一条出口上（见 GBattle.applyThorns 注释）。
+                // 必须在下面的 myHpBefore 对比之前结算 —— 那段代码是拿
+                // battle.playerHp 和出手前的血量做差来判断「敌人有没有反击」，
+                // 如果反弹放在它之后，反弹掉的血会被误记成敌人攻击。
+                int thorn = battle.applyThorns(real);
+                if (thorn > 0) {
+                    addLog("🌵 荆棘反弹　你受到 " + thorn + " 伤害", C_RED);
+                }
                 if (battle.critReady && dmg > 0) addLog("★ 暴击生效", C_AMBER);
                 // 怪物用这个词的中文说一句 —— 打击反馈 + 顺手复述词义
                 enemySpeakFor(c, explain);
@@ -1641,53 +1650,29 @@ public class GBattleView extends LinearLayout {
     }
 
     private TextView bigBtn(String s, int color, Runnable r) {
-        TextView t = tv(s, 15, Color.WHITE);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(13), 0, dp(13));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(color);
-        t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(8);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> r.run());
-        return t;
+        return actionButton(s, color, C_BG, r);
     }
 
     private TextView smallBtn(String s, Runnable r) {
-        TextView t = tv(s, 13, C_FG2);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(10), 0, dp(10));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(10));
-        g.setColor(C_BG3);
-        t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(6);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> r.run());
-        return t;
+        return actionButton(s, C_BG3, C_FG, r);
     }
 
     private TextView optBtn(String s, Runnable r) {
-        TextView t = tv(s, 15, C_FG);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(12), dp(13), dp(12), dp(13));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(11));
-        g.setColor(C_BG3);
-        g.setStroke(dp(1), C_LINE);
-        t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        TextView result = actionButton(s, C_BG3, C_FG, r);
+        result.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        result.setTextSize(15);
+        return result;
+    }
+
+    private TextView actionButton(String label, int fill, int color, Runnable action) {
+        TextView result = StudyUI.button(getContext(), label, fill, color);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(7);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> r.run());
-        return t;
+        size.topMargin = dp(4);
+        size.bottomMargin = dp(5);
+        result.setLayoutParams(size);
+        result.setOnClickListener(v -> action.run());
+        return result;
     }
 
     private void toast(String s) {
@@ -1762,8 +1747,8 @@ public class GBattleView extends LinearLayout {
     private void enemyStrike(final Runnable onHit) {
         if (sprite == null) { if (onHit != null) onHit.run(); return; }
 
-        float back = -dp(16);    // 后撤（向右，因为敌人在中上）
-        float hit  = dp(46);     // 前冲
+        float back = dp(8);
+        float hit = -dp(22);
 
         // ① 蓄力后撤 0~110ms
         sprite.animate().translationX(back).scaleX(1.10f).scaleY(0.92f)
@@ -1880,6 +1865,8 @@ public class GBattleView extends LinearLayout {
                 && android.os.SystemClock.uptimeMillis() >= hpTrailStart) {
             hpTrail -= Math.max(0.004f, (hpTrail - cur) * 0.16f);
             if (hpTrail < cur) hpTrail = cur;
+            busy = true;
+        } else if (hpTrail > cur + 0.001f) {
             busy = true;
         } else if (hpTrail < cur) {
             hpTrail = cur;   // 回血（篝火/道具）直接跟上，不做残影

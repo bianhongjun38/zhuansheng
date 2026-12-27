@@ -39,17 +39,17 @@ import java.util.Map;
  */
 public class MathView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_LINE = 0xFF2C313C;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAF;
-    private static final int C_PURPLE = 0xFF7C6CF0;
-    private static final int C_AMBER = 0xFFE0A94A;
-    private static final int C_RED = 0xFFE05A54;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_LINE = StudyUI.LINE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_PURPLE = StudyUI.MINT;
+    private static final int C_AMBER = StudyUI.AMBER;
+    private static final int C_RED = StudyUI.PINK;
 
     private final Activity act;
     private Dialog dlg;
@@ -86,33 +86,13 @@ public class MathView {
     }
 
     private void build() {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
         // 顶栏
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
-
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(v -> dlg.dismiss());
-        top.addView(close);
-
-        TextView t = new TextView(act);
-        t.setText("数学工具");
-        t.setTextSize(15);
-        t.setTextColor(C_FG);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(t, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(top);
+        root.addView(StudyUI.header(act, "数学工具", () -> dlg.dismiss()));
 
         // 页签
         LinearLayout tabs = new LinearLayout(act);
@@ -124,6 +104,7 @@ public class MathView {
             TextView tv = new TextView(act);
             tv.setText(names[i]);
             tv.setTextSize(13.5f);
+            tv.setMinHeight(dp(48));
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(0, dp(8), 0, dp(8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -156,10 +137,8 @@ public class MathView {
             boolean on = i == tab;
             tabBtn[i].setTextColor(on ? C_BG : C_FG3);
             tabBtn[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(8));
-            g.setColor(on ? C_TEAL : C_BG2);
-            tabBtn[i].setBackground(g);
+            tabBtn[i].setSelected(on);
+            tabBtn[i].setBackground(StudyUI.touch(act, on ? StudyUI.MINT : C_BG2, 12, C_LINE));
         }
         body.removeAllViews();
         if (tab == 0) renderPlot();
@@ -168,14 +147,8 @@ public class MathView {
     }
 
     private LinearLayout card(String title) {
-        LinearLayout c = new LinearLayout(act);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackgroundColor(C_BG2);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(12));
-        g.setColor(C_BG2);
-        c.setBackground(g);
-        c.setPadding(dp(12), dp(10), dp(12), dp(12));
+        LinearLayout c = StudyUI.panel(act);
+        c.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(10);
@@ -183,8 +156,8 @@ public class MathView {
         if (title != null) {
             TextView t = new TextView(act);
             t.setText(title);
-            t.setTextSize(12);
-            t.setTextColor(C_FG3);
+            t.setTextSize(15);
+            t.setTextColor(C_FG);
             t.setTypeface(Typeface.DEFAULT_BOLD);
             t.setPadding(0, 0, 0, dp(6));
             c.addView(t);
@@ -200,10 +173,8 @@ public class MathView {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(12), dp(8), dp(12), dp(8));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(8));
-        g.setColor(C_BG3);
-        b.setBackground(g);
+        b.setMinHeight(dp(44));
+        b.setBackground(StudyUI.touch(act, C_BG3, 10, C_LINE));
         return b;
     }
 
@@ -676,7 +647,7 @@ public class MathView {
         c2.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable g2 = new GradientDrawable();
         g2.setCornerRadius(dp(12));
-        g2.setColor(0xFF101319);
+        g2.setColor(StudyUI.BG);
         c2.setBackground(g2);
         c2.setClipToOutline(true);
         LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(
@@ -857,7 +828,7 @@ public class MathView {
         GradientDrawable pressed = new GradientDrawable();
         pressed.setCornerRadius(radius);
         // 比常态亮一档：深色底上这个差值足够看清，又不至于像选中态
-        pressed.setColor(0xFF3C4250);
+        pressed.setColor(StudyUI.LINE);
         // 按下时描一圈青色细边，短按也能看到闪一下
         pressed.setStroke(dp(1), C_TEAL);
 
@@ -991,7 +962,7 @@ public class MathView {
 
         final EditText et = new EditText(act);
         et.setHint("例如 2x+1、cos(x)、1/x");
-        et.setHintTextColor(0xFF4E5565);
+        et.setHintTextColor(StudyUI.MUTED);
         et.setTextColor(C_FG);
         et.setTextSize(16);
         et.setBackgroundColor(C_BG3);

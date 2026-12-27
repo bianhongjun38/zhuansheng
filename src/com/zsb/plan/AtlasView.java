@@ -43,12 +43,12 @@ import android.widget.TextView;
  */
 public class AtlasView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAF;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
 
     private final Activity act;
     private Dialog dlg;
@@ -245,19 +245,15 @@ public class AtlasView {
         box.setBackgroundColor(C_BG);
 
         TextView h = new TextView(act);
-        h.setText("词图资源没有打包进来");
-        h.setTextSize(17);
+        h.setText("当前版本未包含词图");
+        h.setTextSize(22);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         h.setTextColor(C_FG);
         h.setGravity(Gravity.CENTER);
         box.addView(h);
 
         TextView p = new TextView(act);
-        p.setText("\nAPK 里缺少 assets/atlas/ 目录。\n\n"
-                + "重新构建即可：\n"
-                + "  cd mobile\n"
-                + "  python build_apk.py --atlas\n\n"
-                + "构建脚本会把 ielts-atlas/dist 拷进 assets/atlas/。");
+        p.setText("安装包含雅思词图的版本后，即可在这里学习。");
         p.setTextSize(13);
         p.setTextColor(C_FG2);
         p.setGravity(Gravity.CENTER);
@@ -267,16 +263,7 @@ public class AtlasView {
         plp.topMargin = dp(12);
         box.addView(p, plp);
 
-        TextView btn = new TextView(act);
-        btn.setText("关闭");
-        btn.setTextSize(14);
-        btn.setTextColor(C_TEAL);
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(20), dp(12), dp(20), dp(12));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(C_BG2);
-        bg.setCornerRadius(dp(10));
-        btn.setBackground(bg);
+        TextView btn = StudyUI.primary(act, "返回");
         btn.setOnClickListener(v -> close());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

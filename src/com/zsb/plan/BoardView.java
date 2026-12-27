@@ -34,14 +34,14 @@ import org.json.JSONObject;
  */
 public class BoardView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAD;
-    private static final int C_AMBER = 0xFFE0A94A;
-    private static final int C_RED = 0xFFE05A54;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_AMBER = StudyUI.AMBER;
+    private static final int C_RED = StudyUI.PINK;
 
     private final Activity act;
     private Dialog dlg;
@@ -75,33 +75,13 @@ public class BoardView {
     }
 
     private void build() {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
-
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(v -> dlg.dismiss());
-        top.addView(close);
-
-        TextView title = new TextView(act);
-        title.setText("词汇塔 · 排行");
-        title.setTextSize(17);
-        title.setTextColor(C_FG);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(top);
+        root.addView(StudyUI.header(act, "词汇塔排行", () -> dlg.dismiss()));
 
         // 两个口径的切换
         LinearLayout tabs = new LinearLayout(act);
@@ -120,6 +100,7 @@ public class BoardView {
 
         tvStatus = new TextView(act);
         tvStatus.setTextSize(13);
+        tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_FG3);
         tvStatus.setPadding(dp(18), dp(6), dp(18), dp(6));
         root.addView(tvStatus);
@@ -133,10 +114,11 @@ public class BoardView {
         uploadBtn.setText("↑ 上传我的进度");
         uploadBtn.setTextSize(14);
         uploadBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        uploadBtn.setTextColor(0xFF10131A);
+        uploadBtn.setTextColor(StudyUI.BG);
         uploadBtn.setGravity(Gravity.CENTER);
         uploadBtn.setPadding(dp(10), dp(11), dp(10), dp(11));
-        uploadBtn.setBackground(round(C_AMBER, 10));
+        uploadBtn.setBackground(StudyUI.touch(act, C_AMBER, 13, 0));
+        uploadBtn.setMinHeight(dp(48));
         LinearLayout.LayoutParams ubLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ubLp.leftMargin = dp(18);
@@ -175,12 +157,14 @@ public class BoardView {
 
     private void paintTabs() {
         boolean d = "day".equals(range);
-        tabDay.setTextColor(d ? 0xFF10131A : C_FG2);
+        tabDay.setTextColor(d ? StudyUI.BG : C_FG2);
         tabDay.setTypeface(d ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        tabDay.setBackground(d ? round(C_TEAL, 10) : round(C_BG2, 10));
-        tabWeek.setTextColor(d ? C_FG2 : 0xFF10131A);
+        tabDay.setSelected(d);
+        tabDay.setBackground(StudyUI.touch(act, d ? StudyUI.MINT : C_BG2, 12, StudyUI.LINE));
+        tabWeek.setTextColor(d ? C_FG2 : StudyUI.BG);
         tabWeek.setTypeface(d ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
-        tabWeek.setBackground(d ? round(C_BG2, 10) : round(C_TEAL, 10));
+        tabWeek.setSelected(!d);
+        tabWeek.setBackground(StudyUI.touch(act, d ? C_BG2 : StudyUI.MINT, 12, StudyUI.LINE));
     }
 
     // ── 主动上传 ──────────────────────────────────────────
@@ -354,7 +338,7 @@ public class BoardView {
         LinearLayout row = new LinearLayout(act);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(round(isMe ? 0xFF20323A : C_BG2, 12));
+        row.setBackground(round(isMe ? StudyUI.RAISED : C_BG2, 12));
         row.setPadding(dp(12), dp(12), dp(12), dp(12));
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -367,7 +351,7 @@ public class BoardView {
         rk.setTextSize(15);
         rk.setGravity(Gravity.CENTER);
         rk.setTypeface(Typeface.DEFAULT_BOLD);
-        rk.setTextColor(rank == 1 ? C_AMBER : rank == 2 ? C_FG2 : rank == 3 ? 0xFFB08968 : C_FG3);
+        rk.setTextColor(rank == 1 ? C_AMBER : rank == 2 ? C_FG2 : rank == 3 ? StudyUI.PEACH : C_FG3);
         row.addView(rk, new LinearLayout.LayoutParams(dp(26),
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -383,7 +367,7 @@ public class BoardView {
         // Android 的字宽和 AWT 不一致，手算的阈值在真机上一定偏。
         nm.setSingleLine(true);
          nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        
+
         nm.setTextColor(isMe ? C_TEAL : C_FG);
         nm.setTypeface(isMe ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         mid.addView(nm);

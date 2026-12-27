@@ -30,14 +30,14 @@ import org.json.JSONObject;
  */
 public class LoginView {
 
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAD;
-    private static final int C_RED = 0xFFE05A54;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_RED = StudyUI.PINK;
 
     private final Activity act;
     private Dialog dlg;
@@ -86,33 +86,13 @@ public class LoginView {
     // ── 界面 ──────────────────────────────────────────────
 
     private void build() {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
-
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(v -> dlg.dismiss());
-        top.addView(close);
-
-        TextView title = new TextView(act);
-        title.setText("账号");
-        title.setTextSize(17);
-        title.setTextColor(C_FG);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(top);
+        root.addView(StudyUI.header(act, "账号", () -> dlg.dismiss()));
 
         ScrollView sc = new ScrollView(act);
         LinearLayout body = new LinearLayout(act);
@@ -124,23 +104,26 @@ public class LoginView {
 
         // 说明
         TextView hint = new TextView(act);
-        hint.setText("起个用户名，设个密码。"
-                + "\n进度会存到云端，换手机也不会丢。");
+        hint.setText("登录后，学习进度可在换手机时恢复。");
         hint.setTextSize(13);
         hint.setTextColor(C_FG3);
         hint.setLineSpacing(dp(3), 1f);
         body.addView(hint, lp(0));
 
         // 用户名
-        body.addView(label("用户名"), lp(18));
+        TextView nameLabel = label("用户名");
+        body.addView(nameLabel, lp(18));
         etName = field("例如：小明", false);
         etName.setSingleLine(true);
         etName.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        etName.setId(View.generateViewId());
+        nameLabel.setLabelFor(etName.getId());
         body.addView(etName, lp(8));
 
         // 密码
-        body.addView(label("密码（至少 4 位）"), lp(14));
+        TextView passwordLabel = label("密码（至少 4 位）");
+        body.addView(passwordLabel, lp(14));
         etPwd = field("密码", true);
         etPwd.setSingleLine(true);
         etPwd.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -149,11 +132,14 @@ public class LoginView {
             if (actionId == EditorInfo.IME_ACTION_DONE) { submit(); return true; }
             return false;
         });
+        etPwd.setId(View.generateViewId());
+        passwordLabel.setLabelFor(etPwd.getId());
         body.addView(etPwd, lp(8));
 
         // 状态行
         tvStatus = new TextView(act);
         tvStatus.setTextSize(13);
+        tvStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         tvStatus.setTextColor(C_RED);
         tvStatus.setLineSpacing(dp(2), 1f);
         body.addView(tvStatus, lp(12));
@@ -164,7 +150,7 @@ public class LoginView {
         body.addView(btnMain, lp(10));
 
         // 切换登录/注册
-        btnSwitch = new TextView(act);
+        btnSwitch = StudyUI.button(act, "", C_BG2, StudyUI.MINT);
         btnSwitch.setText("没有账号？点这里注册");
         btnSwitch.setTextSize(13);
         btnSwitch.setTextColor(C_TEAL);
@@ -180,8 +166,7 @@ public class LoginView {
 
         // 忘记密码说明
         TextView foot = new TextView(act);
-        foot.setText("忘记密码：找管理员重置。"
-                + "\n数据只在你和设备之间传输，不上报任何第三方。");
+        foot.setText("忘记密码时，请联系管理员重置。");
         foot.setTextSize(12);
         foot.setTextColor(C_FG3);
         foot.setLineSpacing(dp(3), 1f);
@@ -212,22 +197,14 @@ public class LoginView {
         e.setHintTextColor(C_FG3);
         e.setTextColor(C_FG);
         e.setTextSize(15);
-        e.setBackground(round(C_BG2));
+        e.setBackground(StudyUI.field(act));
         e.setPadding(dp(14), dp(12), dp(14), dp(12));
         if (!pwd) e.setInputType(InputType.TYPE_CLASS_TEXT);
         return e;
     }
 
     private TextView primary(String s) {
-        TextView t = new TextView(act);
-        t.setText(s);
-        t.setTextSize(15);
-        t.setTextColor(0xFF10131A);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setBackground(round(C_TEAL));
-        t.setPadding(dp(12), dp(14), dp(12), dp(14));
-        return t;
+        return StudyUI.primary(act, s);
     }
 
     // ── 提交 ──────────────────────────────────────────────

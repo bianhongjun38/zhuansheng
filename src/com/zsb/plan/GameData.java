@@ -44,6 +44,8 @@ public class GameData {
     public final List<Special> specials = new ArrayList<>();
     public final List<Enemy> enemies = new ArrayList<>();
     public final List<Item> items = new ArrayList<>();
+    /** 未知事件表（单薄改造 ③）。cards.json 的 events 段缺失时为空表。 */
+    public GEvents events;
 
     /** 词形 → 它所属的全部同义组键（pos|cn）。 */
     public final Map<String, Set<String>> wordKeys = new HashMap<>();
@@ -144,7 +146,7 @@ public class GameData {
                 enemies.add(new Enemy(o.optString("id"), o.optString("name"),
                         o.optString("nameEn"), o.optInt("hp"), o.optInt("atk"),
                         o.optInt("charge", 1), o.optString("tier"),
-                        o.optString("sprite")));
+                        o.optString("sprite"), o.optString("skill")));
             }
 
             JSONArray it = root.optJSONArray("items");
@@ -153,6 +155,30 @@ public class GameData {
                 items.add(new Item(o.optString("id"), o.optString("en"),
                         o.optString("nameEn"), o.optString("cn"), o.optString("desc"),
                         o.optInt("price", 90)));
+            }
+
+            // 未知事件表：解析失败时 events 为 null，地图会退回「没有事件格」，
+            // 而不是整局崩掉（cards.json 是外部可改文件，必须容错）。
+            try {
+                events = new GEvents(root);
+            } catch (Exception e) {
+                android.util.Log.e("GameData", "events 解析失败", e);
+            }
+
+            JSONObject mp = root.optJSONObject("map");
+            if (mp != null) {
+                mapNodesMin = mp.optInt("nodesMin", mapNodesMin);
+                mapNodesMax = mp.optInt("nodesMax", mapNodesMax);
+                JSONObject w = mp.optJSONObject("weights");
+                if (w != null) {
+                    // 顺序与 N_* 常量对齐；缺哪个就用原来的硬编码值兜底
+                    mapWeights[N_BATTLE] = w.optInt("battle", mapWeights[N_BATTLE]);
+                    mapWeights[N_SHOP]   = w.optInt("shop",   mapWeights[N_SHOP]);
+                    mapWeights[N_CAMP]   = w.optInt("campfire", mapWeights[N_CAMP]);
+                    mapWeights[N_CHEST]  = w.optInt("chest",  mapWeights[N_CHEST]);
+                    mapWeights[N_ELITE]  = w.optInt("elite",  mapWeights[N_ELITE]);
+                    mapWeights[N_EVENT]  = w.optInt("event",  mapWeights[N_EVENT]);
+                }
             }
 
             JSONObject b = root.optJSONObject("balance");
@@ -307,6 +333,42 @@ public class GameData {
     // ── 地图 ─────────────────────────────────────────────
 
     public static final int N_BATTLE = 0, N_SHOP = 1, N_CAMP = 2, N_CHEST = 3, N_ELITE = 4;
+    /**
+     * 未知事件（单薄改造 ③）。
+     *
+     * 为什么加这个类型：原来整张图只有「打 / 买 / 回血 / 开箱 / 打精英」五种格子，
+     * 其中四种的产出是固定的（金币、血、遗物），玩家在第 3 层就能算清整局的期望收益，
+     * 剩下的路只剩机械执行。未知事件提供**不可预先计算的三选一**，
+     * 让每一层的决策真正产生分歧。
+     *
+     * 编号取 5 而不是插在中间：N_* 的值会被写进存档地图串（store.setMap），
+     * 改已有编号会让老存档的格子变成另一种节点。
+     */
+    public static final int N_EVENT = 5;
+
+    // ── 地图生成参数（来自 cards.json 的 "map" 段）─────────
+    //
+    // 这段配置原来在 cards.json 里写好了（routes/nodesMin/nodesMax/weights），
+    // 但**代码一处都没读**，实际层数是硬编码的 12+rnd.nextInt(3)。
+    // 结果是想调地图平衡只能改代码、改卡片配置毫无作用 —— 典型的死配置。
+    //
+    // ⚠ 只接管「层数」与「节点类型权重」，**不接管 routes**：
+    //   routes=4 是旧版「4 条平行直线」的遗留字段，现在的 makeMap 生成的是
+    //   分叉树枝图，没有"几条线"这个概念。硬套 routes 会生成 4 条互不相连的
+    //   直线，等于把树状地图退回旧版。
+    /** 地图最少层数。 */
+    public int mapNodesMin = 12;
+    /** 地图最多层数（含）。 */
+    public int mapNodesMax = 14;
+    /** 节点类型权重：0 战斗 / 1 商店 / 2 篝火 / 3 宝箱 / 4 精英。与 N_* 常量同序。 */
+    /**
+     * 节点类型权重，**下标与 N_* 常量严格对齐**：
+     * [0]=battle [1]=shop [2]=camp [3]=chest [4]=elite [5]=event
+     *
+     * 加 N_EVENT 时这里必须同步补一位，否则 event 权重恒为 0（永远不出现），
+     * 而 assignTypes 的 total 会漏算它 —— 权重和加起来就不是 100。
+     */
+    public final int[] mapWeights = new int[]{44, 11, 14, 9, 12, 10};
 
     /**
      * 地图节点。
@@ -354,10 +416,34 @@ public class GameData {
         public Node start() { return nodes.get(0).get(0); }
     }
 
-    /** 生成一张分叉地图。 */
+    /** 生成一张分叉地图（默认配置）。静态版，测试与旧调用用。 */
     public static RouteMap makeMap(Random rnd) {
+        return makeMap(rnd, 12, 14, null);
+    }
+
+    /**
+     * 用**实例**里的 map 配置生成地图（界面层走这条）。
+     *
+     * makeMap 是 static 的，读不到实例字段，所以单独包一层。
+     * 不把 makeMap 改成实例方法，是因为 GameSimTest 里有大量
+     * GameData.makeMap(rnd) 的静态调用，改签名会波及测试基线。
+     */
+    public RouteMap makeMapConfigured(Random rnd) {
+        return makeMap(rnd, mapNodesMin, mapNodesMax, mapWeights);
+    }
+
+    /**
+     * 生成一张分叉地图（配置驱动）。
+     *
+     * @param nodesMin 最少层数
+     * @param nodesMax 最多层数
+     * @param weights  节点类型权重（长度 5，与 N_* 同序）；null = 用原来的分段概率
+     */
+    public static RouteMap makeMap(Random rnd, int nodesMin, int nodesMax, int[] weights) {
         RouteMap m = new RouteMap();
-        int rows = 12 + rnd.nextInt(3);          // 12~14 层
+        int lo = Math.max(6, Math.min(nodesMin, nodesMax));
+        int hi = Math.max(lo, nodesMax);
+        int rows = lo + rnd.nextInt(hi - lo + 1);
 
         // ① 先定每层的节点数：首末层各 1 个，中间 1~3 个（多数是 2~3）
         List<Integer> counts = new ArrayList<>();
@@ -393,7 +479,11 @@ public class GameData {
                         ? rnd.nextInt(nc)
                         : (int) Math.round((double) i * (nc - 1) / Math.max(1, cur.size() - 1));
                 target = Math.max(0, Math.min(nc - 1, target));
-                cur.get(i).next.add(target);
+                // 修饰包 P7：按比例映射会产生重复边（如 3→2 层时 i=1、i=2
+                // 都映射到 1，next=[0,1,1]）。读档侧 rebuildEdges() 会去重，
+                // 实测可达集完全一致，但战斗中渲染层会把重边画成两条线，
+                // 与存档还原后的图不一致。这里与补边分支同样加 contains 守卫。
+                if (!cur.get(i).next.contains(target)) cur.get(i).next.add(target);
                 inFrom.get(target).add(i);
             }
             // 把漏掉的下一层节点补一条边（从最近的上一层节点连过来）
@@ -416,8 +506,8 @@ public class GameData {
             }
         }
 
-        // ④ 分配节点类型
-        assignTypes(m, rnd);
+        // ④ 分配节点类型（weights 非空时走配置权重，否则走原来的分段概率）
+        assignTypes(m, rnd, weights);
 
         // ⑤ 保证至少有一条路完全没有精英
         clearOneElitePath(m, rnd);
@@ -439,7 +529,16 @@ public class GameData {
         // 也就是「打完就没得补血，直接进决战」。
         // 现在把保证挪到 smoothAdjacent 之后重新做一次，从制度上消除
         // 「后面的步骤把前面的保证改掉」这类问题。
+        // ⑨ 整层同类兜底。必须放在 smoothAdjacent 之后、篝火保证之前 ——
+        // 它自己会跳过篝火层，所以不会破坏后面的保证；
+        // 而放在篝火保证之后则会反过来把刚插进去的篝火改回战斗。
+        diversifyLayers(m);
         ensurePreBossCamp(m, rnd);
+
+        // ⑧ 最终自检：weights 改造后这里必须仍然为真。
+        // 万一没兜住（例如以后有人把精英权重调得极高），就地再补一次，
+        // 保证「打完倒数第三层一定有地方补血」这条铁律不因配置而失效。
+        if (!hasPreBossCamp(m)) ensurePreBossCamp(m, rnd);
 
         return m;
     }
@@ -451,6 +550,10 @@ public class GameData {
      * 起点和终点固定普通战斗。
      */
     private static void assignTypes(RouteMap m, Random rnd) {
+        assignTypes(m, rnd, null);
+    }
+
+    private static void assignTypes(RouteMap m, Random rnd, int[] weights) {
         int rows = m.rows();
         for (int r = 0; r < rows; r++) {
             for (Node n : m.nodes.get(r)) {
@@ -459,6 +562,50 @@ public class GameData {
                 // 进度 0..1：越靠后精英概率越高
                 double p = rows <= 1 ? 0 : (double) r / (rows - 1);
                 int roll = rnd.nextInt(100);
+
+                if (weights != null && weights.length >= 6) {
+                    // ── 配置权重通道（cards.json 的 map.weights）──────
+                    // 用「前段/中段/后段」三段缩放，而不是直接套全局权重：
+                    // 直接套会让精英从头到尾一样多，失去「越往后越危险」的节奏。
+                    // 缩放方式：精英权重大后期 ×1.8、前期 ×0.4；篝火反之。
+                    int wBattle = weights[N_BATTLE];
+                    int wShop   = weights[N_SHOP];
+                    int wCamp   = weights[N_CAMP];
+                    int wChest  = weights[N_CHEST];
+                    int wElite  = weights[N_ELITE];
+                    int wEvent  = weights[N_EVENT];
+
+                    if (p < 0.25) {
+                        wElite = (int) Math.round(wElite * 0.40);
+                        wBattle += 20;                        // 前段几乎全是战斗
+                        // 未知事件在前段压到三成：开局血少、遗物少，
+                        // 三选一里那些「扣血换收益」的选项会变成陷阱而不是选择。
+                        wEvent = (int) Math.round(wEvent * 0.30);
+                    } else if (p < 0.60) {
+                        wCamp += 6;
+                    } else {
+                        wElite = (int) Math.round(wElite * 1.80);
+                        wCamp += 8;                           // 后段篝火是决战补给
+                        // 后段反而加回来：这时玩家有本钱赌博，事件才有意义
+                        wEvent = (int) Math.round(wEvent * 1.30);
+                    }
+
+                    int[] pool = {wBattle, wShop, wCamp, wChest, wElite, wEvent};
+                    int total = 0;
+                    for (int v : pool) total += Math.max(0, v);
+                    if (total <= 0) { n.type = N_BATTLE; continue; }
+
+                    // 按权重落点。用 total 而不是 100，权重不必凑满 100。
+                    int pick = rnd.nextInt(total);
+                    int acc = 0;
+                    int chosen = N_BATTLE;
+                    for (int i = 0; i < pool.length; i++) {
+                        acc += Math.max(0, pool[i]);
+                        if (pick < acc) { chosen = i; break; }
+                    }
+                    n.type = chosen;
+                    continue;
+                }
 
                 if (p < 0.25) {
                     // 前段：基本只有战斗和宝箱
@@ -575,6 +722,53 @@ public class GameData {
         }
     }
 
+    /**
+     * 篝火保证的最终自检（在 makeMap 返回前调用）。
+     *
+     * ⚠ 为什么还要多这一道：改造后 assignTypes 走 cards.json 的 weights，
+     * 而后段权重里精英 ×1.8、篝火 +8 是**同时**作用的。理论上
+     * ensurePreBossCamp 已经把倒数第二层兜住了，但只要以后有人调权重
+     * （比如把 elite 调到 40），就完全可能在 smoothAdjacent 之后
+     * 又出现「倒数第二层没有篝火」。这里的自检让"是否破坏补给"
+     * 变成一个可测的前提，而不是靠读代码推断。
+     *
+     * 返回 true 表示这张图合规。测试里对 600 张图断言恒真。
+     */
+    public static boolean hasPreBossCamp(RouteMap m) {
+        int rows = m.rows();
+        if (rows < 3) return true;
+        List<Node> pre = m.nodes.get(rows - 2);
+        if (pre == null || pre.isEmpty()) return false;
+        for (Node n : pre) if (n.type == N_CAMP) return true;
+        return false;
+    }
+
+    /**
+     * 同一层里不能全是同一种**非战斗**节点。
+     *
+     * 加未知事件后测出来的问题：权重落点偶尔让某一层每个格子都成事件，
+     * 而那一层是玩家唯一能走的地方 —— 三个选项就是这个回合的全部内容，
+     * 没有「这次绕开、下次再赌」的余地，选择的含义被抹掉了。
+     *
+     * 处理方式与 smoothAdjacent 一致：把该层第一个节点改回战斗。
+     * 只改一个，因为整层变战斗会走向另一个极端（一层全是必打的仗）。
+     * 首末层本来就是全战斗，跳过。
+     */
+    private static void diversifyLayers(RouteMap m) {
+        for (int r = 1; r < m.rows() - 1; r++) {
+            List<Node> layer = m.nodes.get(r);
+            if (layer == null || layer.size() < 2) continue;
+            int t0 = layer.get(0).type;
+            if (t0 == N_BATTLE) continue;
+            // 不动篝火层：整层篝火虽然单调，但改掉会直接破坏
+            // 「倒数第二层必有篝火」的保证，那是比『选择单一』更重的铁律。
+            if (t0 == N_CAMP) continue;
+            boolean allSame = true;
+            for (Node n : layer) if (n.type != t0) { allSame = false; break; }
+            if (allSame) layer.get(0).type = N_BATTLE;
+        }
+    }
+
     /** 同一条边上的两个节点不都是同类非战斗节点。 */
     private static void smoothAdjacent(RouteMap m) {
         for (int r = 0; r < m.rows() - 1; r++) {
@@ -589,6 +783,71 @@ public class GameData {
                     }
                 }
             }
+        }
+    }
+
+    // ── 敌人行为技能 ─────────────────────────────────────
+    //
+    // 六个技能 id 与敌人一一对应（写进 cards.json 的 "skill" 字段）。
+    // 设计原则：**每个技能都要改变玩家的决策，而不只是改数字**。
+    //   · 只加伤害/血量 = 换个皮肤的同一种敌人（这正是之前"单薄"的根源）
+    //   · 每个技能都对应一个可以应对的打法，玩家输了知道下次该怎么办
+    //
+    // 全部在 GBattle 里按 id 分派，不引入继承体系 —— 敌人只有 11 个，
+    // 一个 switch 比六个子类好读，也不会破坏 GameData 的静态解析结构。
+
+    /** 技能 id 常量。空串表示无技能。 */
+    public static final String
+            SK_NONE       = "",
+            /** 迷雾怪：攻击后隐入雾中，下一次受到的伤害降低。 */
+            SK_FOG        = "fog",
+            /** 荆棘怪：反弹 —— 你答对它掉血。 */
+            SK_THORNS     = "thorns",
+            /** 词汇吞噬者：攻击时吃掉你手牌里的一张。 */
+            SK_DEVOUR     = "devour",
+            /** 回声傀儡：复制你上一张打出的牌的效果，打回来。 */
+            SK_ECHO       = "echo",
+            /** 锈蚀骑士：锈蚀能量上限，本场少 1 点。 */
+            SK_RUST       = "rust",
+            /** 语序织者：打乱题目的选项顺序。 */
+            SK_SCRAMBLE   = "scramble";
+
+    /**
+     * 技能 → 人类可读的技能名与一句话说明。
+     *
+     * ⚠ 为什么要有这张表：
+     * 之前在真机上打「回声傀儡」，界面只显示「⚔ 本回合结束时攻击 8 伤害」——
+     * 六个技能在**逻辑上全部生效了**，但玩家一个都看不见。
+     * 于是「每个技能都改变决策」这个设计目标在界面上完全不成立：
+     * 玩家只会觉得这怪和别的怪没区别，打完了也不知道自己为什么掉血。
+     * 技能不写出来，等于没做。
+     *
+     * 表里每条都必须说清「你该怎么做」，而不只是「它会干什么」。
+     */
+    public static String skillName(String id) {
+        if (id == null) return "";
+        switch (id) {
+            case SK_FOG:      return "雾隐";
+            case SK_THORNS:   return "荆棘";
+            case SK_DEVOUR:   return "吞噬";
+            case SK_ECHO:     return "回声";
+            case SK_RUST:     return "锈蚀";
+            case SK_SCRAMBLE: return "乱序";
+            default:          return "";
+        }
+    }
+
+    /** 技能的一句话应对提示（显示在敌人血量下方）。空串 = 无技能。 */
+    public static String skillHint(String id) {
+        if (id == null) return "";
+        switch (id) {
+            case SK_FOG:      return "攻击后隐入雾中，下一击伤害减半 —— 别指望一击带走它";
+            case SK_THORNS:   return "打它就反弹 20% 伤害 —— 血少时改用「直接攻击」";
+            case SK_DEVOUR:   return "每回合吃掉你手牌里的一张 —— 好牌要早点打出去";
+            case SK_ECHO:     return "复制你上一张牌的伤害打回来 —— 出手越重，挨打越重";
+            case SK_RUST:     return "锈蚀你的能量上限，本场少 1 点 —— 保牌要更省";
+            case SK_SCRAMBLE: return "打乱手牌顺序 —— 认词只能靠真本事";
+            default:          return "";
         }
     }
 
@@ -641,13 +900,29 @@ public class GameData {
     public static class Enemy {
         public final String id, name, nameEn, tier, sprite;
         public final int hp, atk, charge;
+        /**
+         * 行为技能 id（见 {@link EnemySkill}）。
+         *
+         * 空串 = 无技能，走原来的「只按 atk 打一下」。
+         * 加这个字段之前，全部 11 个敌人只有 hp/atk/charge 三个数字，
+         * 小怪更是 atk 全 8、charge 全 1 —— 打谁都是同一个手感。
+         * 现在每个敌人可以带一个行为，战斗才有区别。
+         */
+        public final String skill;
         public Enemy(String id, String name, String nameEn, int hp, int atk,
                      int charge, String tier, String sprite) {
+            this(id, name, nameEn, hp, atk, charge, tier, sprite, "");
+        }
+        public Enemy(String id, String name, String nameEn, int hp, int atk,
+                     int charge, String tier, String sprite, String skill) {
             this.id = id; this.name = name; this.nameEn = nameEn;
             this.hp = hp; this.atk = atk; this.charge = charge;
             this.tier = tier == null ? "" : tier;
             this.sprite = sprite == null ? "" : sprite;
+            this.skill = skill == null ? "" : skill;
         }
+        /** 有没有行为技能。 */
+        public boolean hasSkill() { return !skill.isEmpty(); }
     }
 
     /**

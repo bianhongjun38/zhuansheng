@@ -4,15 +4,15 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -42,15 +42,13 @@ import java.util.List;
 public class WordView {
 
     // 与 BookView / MainActivity 同一套配色
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1C1F27;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAF;
-    private static final int C_RED = 0xFFE05A54;
-    private static final int C_AMBER = 0xFFE0A94A;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_AMBER = StudyUI.AMBER;
 
     private final Activity act;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -67,12 +65,13 @@ public class WordView {
     private int unknown = 0;
 
     private TextView tvProgress;
+    private ProgressBar progress;
+    private ScrollView scroller;
     private TextView tvWord;
     private TextView tvPhon;
     private TextView tvFace;     // 背面释义区
     private TextView tvExample;
     private LinearLayout bottomBar;
-    private LinearLayout answerBar;
     private boolean flipped = false;
 
     public WordView(Activity a) { this.act = a; }
@@ -154,136 +153,59 @@ public class WordView {
     }
 
     private void buildDialog(String title) {
-        dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        dlg = StudyUI.dialog(act);
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(C_BG);
 
-        // 顶栏：关闭 + 进度
-        LinearLayout top = new LinearLayout(act);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(14), dp(12), dp(14), dp(8));
+        root.addView(StudyUI.header(act, title, this::dismiss));
+        tvProgress = StudyUI.text(act, "", 13, C_FG2, false);
+        tvProgress.setPadding(dp(16), 0, dp(16), dp(6));
+        root.addView(tvProgress);
+        progress = StudyUI.progress(act);
+        StudyUI.addProgress(root, progress);
 
-        TextView close = new TextView(act);
-        close.setText("✕");
-        close.setTextSize(22);
-        close.setTextColor(C_FG2);
-        close.setPadding(dp(6), dp(4), dp(14), dp(4));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); }
-        });
-        top.addView(close);
-
-        TextView t = new TextView(act);
-        t.setText(title);
-        t.setTextSize(15);
-        t.setTextColor(C_FG2);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        top.addView(t, tlp);
-
-        tvProgress = new TextView(act);
-        tvProgress.setTextSize(13);
-        tvProgress.setTextColor(C_FG3);
-        top.addView(tvProgress);
-        root.addView(top);
-
-        // 卡片区
-        FrameLayout cardWrap = new FrameLayout(act);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        clp.setMargins(dp(16), dp(6), dp(16), dp(6));
-        root.addView(cardWrap, clp);
-
-        LinearLayout card = new LinearLayout(act);
-        card.setOrientation(LinearLayout.VERTICAL);
+        scroller = new ScrollView(act);
+        scroller.setFillViewport(true);
+        scroller.setClipToPadding(false);
+        scroller.setPadding(dp(16), dp(2), dp(16), dp(4));
+        LinearLayout card = StudyUI.panel(act);
         card.setGravity(Gravity.CENTER);
-        card.setPadding(dp(20), dp(20), dp(20), dp(20));
-        GradientDrawable cbg = new GradientDrawable();
-        cbg.setColor(C_BG2);
-        cbg.setCornerRadius(dp(20));
-        cbg.setStroke(dp(1), C_BG3);
-        card.setBackground(cbg);
-        cardWrap.addView(card, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        card.setBackground(StudyUI.touch(act, C_BG2, 18, StudyUI.LINE));
+        card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.setOnClickListener(v -> flip());
+        scroller.addView(card, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroller, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        tvWord = new TextView(act);
-        tvWord.setTextSize(40);
-        tvWord.setTextColor(C_FG);
-        tvWord.setTypeface(Typeface.DEFAULT_BOLD);
+        tvWord = StudyUI.text(act, "", 38, C_FG, true);
         tvWord.setGravity(Gravity.CENTER);
         card.addView(tvWord);
 
-        tvPhon = new TextView(act);
-        tvPhon.setTextSize(15);
-        tvPhon.setTextColor(C_FG3);
+        tvPhon = StudyUI.text(act, "", 15, StudyUI.MINT, false);
         tvPhon.setGravity(Gravity.CENTER);
-        tvPhon.setPadding(0, dp(8), 0, 0);
+        tvPhon.setPadding(0, dp(6), 0, 0);
         card.addView(tvPhon);
 
-        tvFace = new TextView(act);
-        tvFace.setTextSize(19);
-        tvFace.setTextColor(C_FG);
+        tvFace = StudyUI.text(act, "", 19, C_FG, false);
         tvFace.setGravity(Gravity.CENTER);
-        tvFace.setPadding(0, dp(22), 0, 0);
+        tvFace.setPadding(0, dp(20), 0, 0);
+        tvFace.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         card.addView(tvFace);
 
-        tvExample = new TextView(act);
-        tvExample.setTextSize(14);
-        tvExample.setTextColor(C_FG2);
+        tvExample = StudyUI.text(act, "", 15, C_FG2, false);
         tvExample.setGravity(Gravity.CENTER);
-        tvExample.setPadding(dp(6), dp(16), dp(6), 0);
-        tvExample.setLineSpacing(dp(4), 1f);
+        tvExample.setPadding(dp(4), dp(14), dp(4), 0);
+        tvExample.setLineSpacing(dp(5), 1f);
         card.addView(tvExample);
 
-        // 点卡片翻面
-        card.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { flip(); }
-        });
-
-        // 底部按钮区
         bottomBar = new LinearLayout(act);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER);
-        bottomBar.setPadding(dp(16), dp(6), dp(16), dp(6));
-        answerBar = new LinearLayout(act);
-        answerBar.setOrientation(LinearLayout.HORIZONTAL);
-        answerBar.setGravity(Gravity.CENTER);
-        answerBar.setPadding(dp(16), dp(6), dp(16), dp(6));
-
-        LinearLayout barWrap = new LinearLayout(act);
-        barWrap.setOrientation(LinearLayout.VERTICAL);
-        barWrap.addView(answerBar);
-        barWrap.addView(bottomBar);
-        root.addView(barWrap);
-
-        TextView hint = new TextView(act);
-        hint.setText("点卡片翻面 · 认识就不用再背");
-        hint.setTextSize(12);
-        hint.setTextColor(0xFF4A5060);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, 0, 0, dp(14));
-        root.addView(hint);
+        bottomBar.setPadding(dp(16), dp(10), dp(16), dp(12));
+        root.addView(bottomBar);
 
         dlg.setContentView(root);
-    }
-
-    private TextView mkBtn(String text, int color, View.OnClickListener l) {
-        TextView b = new TextView(act);
-        b.setText(text);
-        b.setTextSize(16);
-        b.setTextColor(color);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(0, dp(15), 0, dp(15));
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(C_BG3);
-        g.setCornerRadius(dp(13));
-        b.setBackground(g);
-        b.setOnClickListener(l);
-        return b;
     }
 
     private void render() {
@@ -291,31 +213,31 @@ public class WordView {
         final JSONObject w = queue.get(idx);
         flipped = false;
 
-        tvProgress.setText((idx + 1) + " / " + queue.size()
-                + "   ✓" + known + "  ✕" + unknown);
+        tvProgress.setText("第 " + (idx + 1) + " / " + queue.size() + " 张   ·   已认识 " + known);
+        progress.setMax(queue.size());
+        progress.setProgress(idx);
+        scroller.scrollTo(0, 0);
         tvWord.setText(w.optString("w", ""));
         String ph = w.optString("ph", "");
         tvPhon.setText(ph);
         tvPhon.setVisibility(ph.isEmpty() ? View.GONE : View.VISIBLE);
         // 背面先藏起来，逼自己先回忆
-        tvFace.setText("…");
+        tvFace.setText("先回忆这个词的意思");
         tvFace.setTextColor(C_FG3);
         tvFace.setTextSize(15);
         tvExample.setText("");
+        tvExample.setVisibility(View.GONE);
 
         // 未翻面：只有一个"看答案"按钮
-        answerBar.removeAllViews();
         bottomBar.removeAllViews();
-        TextView see = mkBtn("看释义", C_TEAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { flip(); }
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        answerBar.addView(see, lp);
+        TextView see = StudyUI.primary(act, "查看释义");
+        see.setOnClickListener(v -> flip());
+        bottomBar.addView(see, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void flip() {
-        if (idx >= queue.size()) return;
+        if (flipped || idx >= queue.size()) return;
         JSONObject w = queue.get(idx);
         flipped = true;
         tvFace.setTextColor(C_FG);
@@ -336,16 +258,13 @@ public class WordView {
             tvExample.setText(phr);
         }
 
-        // 翻面后换成两个判断按钮：认识 / 不认识
-        answerBar.removeAllViews();
+        tvExample.setVisibility(tvExample.length() == 0 ? View.GONE : View.VISIBLE);
         bottomBar.removeAllViews();
 
-        TextView no = mkBtn("不认识", C_RED, new View.OnClickListener() {
-            @Override public void onClick(View v) { mark(false); }
-        });
-        TextView yes = mkBtn("认识", C_TEAL, new View.OnClickListener() {
-            @Override public void onClick(View v) { mark(true); }
-        });
+        TextView no = StudyUI.button(act, "再练一次", C_BG3, StudyUI.PEACH);
+        no.setOnClickListener(v -> mark(false));
+        TextView yes = StudyUI.primary(act, "认识");
+        yes.setOnClickListener(v -> mark(true));
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp1.setMargins(0, 0, dp(5), 0);
@@ -357,7 +276,7 @@ public class WordView {
     }
 
     private void mark(boolean ok) {
-        if (idx >= queue.size()) return;
+        if (!flipped || idx >= queue.size()) return;
         JSONObject w = queue.get(idx);
         if (ok) {
             known++;
@@ -383,38 +302,10 @@ public class WordView {
     }
 
     private void finish() {
-        LinearLayout done = new LinearLayout(act);
-        done.setOrientation(LinearLayout.VERTICAL);
-        done.setGravity(Gravity.CENTER);
-        done.setBackgroundColor(C_BG);
-
-        TextView big = new TextView(act);
-        big.setText("这一组背完了");
-        big.setTextSize(22);
-        big.setTextColor(C_TEAL);
-        big.setTypeface(Typeface.DEFAULT_BOLD);
-        big.setGravity(Gravity.CENTER);
-        done.addView(big);
-
-        TextView sub = new TextView(act);
-        sub.setText("认识 " + known + " 个 · 不认识 " + unknown + " 个");
-        sub.setTextSize(15);
-        sub.setTextColor(C_FG2);
-        sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, dp(14), 0, dp(28));
-        done.addView(sub);
-
-        TextView close = mkBtn("完成", C_FG, new View.OnClickListener() {
-            @Override public void onClick(View v) { dismiss(); }
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                dp(180), ViewGroup.LayoutParams.WRAP_CONTENT);
-        done.addView(close, lp);
-
-        FrameLayout root = new FrameLayout(act);
-        root.addView(done, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        dlg.setContentView(root);
+        dlg.setContentView(StudyUI.summary(act, "这一组背完了",
+                "已掌握 " + known + " 个词"
+                        + (unknown == 0 ? "" : "\n复练 " + unknown + " 次"),
+                this::dismiss));
     }
 
     private void Toast(String s) {

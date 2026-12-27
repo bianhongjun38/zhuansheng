@@ -78,6 +78,20 @@ final class AssetBridge {
     static final String MATH_ASSET_ROOT = "math/";
     static final String MATH_ENTRY = MATH_ORIGIN + "/index.html";
 
+    /**
+     * 紫微斗数站点。
+     *
+     * 第三个独立 host，理由同 MATH_HOST：排盘内核是 iztro 的 UMD 包
+     * （454 KB），塞进 atlas 会被 sync_atlas() 整个删掉，塞进 math 又会
+     * 让数学工具的重建牵连到它。独立目录 + 独立 host 互不干扰。
+     *
+     * 独立 localStorage 也没有副作用 —— 排盘不存任何东西。
+     */
+    static final String ZIWEI_HOST = "ziweiassets.androidplatform.net";
+    static final String ZIWEI_ORIGIN = SCHEME + "://" + ZIWEI_HOST;
+    static final String ZIWEI_ASSET_ROOT = "ziwei/";
+    static final String ZIWEI_ENTRY = ZIWEI_ORIGIN + "/index.html";
+
     private static final Map<String, String> MIME = new HashMap<>();
 
     static {
@@ -116,19 +130,24 @@ final class AssetBridge {
     static boolean owns(String url) {
         if (url == null) return false;
         return url.startsWith(ORIGIN + "/") || url.equals(ORIGIN)
-                || url.startsWith(MATH_ORIGIN + "/") || url.equals(MATH_ORIGIN);
+                || url.startsWith(MATH_ORIGIN + "/") || url.equals(MATH_ORIGIN)
+                || url.startsWith(ZIWEI_ORIGIN + "/") || url.equals(ZIWEI_ORIGIN);
     }
 
     /** 这个 URL 属于哪个站点根。不属于则返回 null。 */
     private static String rootOf(String url) {
         if (url == null) return null;
+        if (url.startsWith(ZIWEI_ORIGIN + "/") || url.equals(ZIWEI_ORIGIN)) return ZIWEI_ASSET_ROOT;
         if (url.startsWith(MATH_ORIGIN + "/") || url.equals(MATH_ORIGIN)) return MATH_ASSET_ROOT;
         if (url.startsWith(ORIGIN + "/") || url.equals(ORIGIN)) return ASSET_ROOT;
         return null;
     }
 
     private static String baseOf(String url) {
-        return MATH_ASSET_ROOT.equals(rootOf(url)) ? MATH_ORIGIN : ORIGIN;
+        String root = rootOf(url);
+        if (ZIWEI_ASSET_ROOT.equals(root)) return ZIWEI_ORIGIN;
+        if (MATH_ASSET_ROOT.equals(root)) return MATH_ORIGIN;
+        return ORIGIN;
     }
 
     /**
@@ -180,6 +199,11 @@ final class AssetBridge {
     /** 数学工具站点是否已打进 APK（构建时没带 assets/math 就是 false）。 */
     static boolean hasMath(Activity act) {
         return hasAsset(act, MATH_ASSET_ROOT + "index.html");
+    }
+
+    /** 紫微斗数站点是否已打进 APK（构建时没带 assets/ziwei 就是 false）。 */
+    static boolean hasZiwei(Activity act) {
+        return hasAsset(act, ZIWEI_ASSET_ROOT + "index.html");
     }
 
     private static boolean hasAsset(Activity act, String path) {

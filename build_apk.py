@@ -238,7 +238,18 @@ ATLAS_STORE_EXT = {".webp", ".jpg", ".jpeg", ".png", ".mp3", ".m4a", ".ogg",
                    ".wav", ".mp4", ".woff2", ".woff", ".gif"}
 
 # lite 模式丢掉的重目录（相对 dist/）
-ATLAS_LITE_SKIP = ("atlas/audio/ex/",)
+#
+# 这里原来是 ("atlas/audio/ex/",)，因为 ex 是 7298 个 64kbps 单声道 mp3、
+# 共 192.9 MB，进包会把 447.9 MB 撑到 640 MB。代价是「日常例句」全部放不出声：
+# entry.ex[0] 的标签正是「日常」，走的就是 ex/，audio() 照样拼出 URL，
+# 文件不存在 → 404 → 静默回落到 speechSynthesis，而多数机型的系统 TTS
+# 没有可用的英文语音，用户听到的就是「点了没反应」。
+#
+# v1.5.53 起改成：构建前用 scripts/optimize-audio.py 把 uk/us/ex/ex2 统一
+# 重编码成 32kbps 单声道 22050Hz（语音素材的通行设置），366 MB → 187.5 MB。
+# 四类音频全进包之后仍只比原来大 13.6 MB，例句能放，下载也没变慢。
+# 所以 lite 模式不再需要跳过任何目录，保留空元组以防将来要加。
+ATLAS_LITE_SKIP = ()
 
 
 def sync_atlas(mode):
@@ -306,6 +317,30 @@ def check_math_assets():
     print("\n▶ 数学工具：%d 个文件，%.0f KB" % (len(MATH_ASSETS), total / 1024.0))
 
 
+# 紫微斗数站点（assets/ziwei/）四个文件缺一不可：
+#   iztro.min.js    排盘内核（UMD，454 KB，零外部依赖）
+#   patterns.js     34 格局识别引擎（由上游 patterns.ts 编译而来）
+#   meanings.js     星曜解读数据（依《紫微斗数全书》等公版古籍整理）
+#   index.html      界面
+# 缺任何一个都退出，不产出残废包。
+ZIWEI_ASSETS = ("index.html", "iztro.min.js", "patterns.js", "meanings.js")
+
+
+def check_ziwei_assets():
+    """确认紫微斗数的两个文件都在。缺一个就退出。"""
+    d = os.path.join(ASSETS, "ziwei")
+    if not os.path.isdir(d):
+        print("\n❌ 缺少紫微斗数目录：%s" % d)
+        print("   这一版不会有排盘入口。真要这样发包，先删掉 MainActivity 里的 ziweiView 引用。")
+        sys.exit(1)
+    missing = [f for f in ZIWEI_ASSETS if not os.path.isfile(os.path.join(d, f))]
+    if missing:
+        print("\n❌ assets/ziwei/ 缺文件：%s" % ", ".join(missing))
+        sys.exit(1)
+    total = sum(os.path.getsize(os.path.join(d, f)) for f in ZIWEI_ASSETS)
+    print("\n▶ 紫微斗数：%d 个文件，%.0f KB" % (len(ZIWEI_ASSETS), total / 1024.0))
+
+
 def zip_add(z, fp, arcname):
     """按扩展名决定压缩级别。媒体文件直接 store。"""
     ext = os.path.splitext(fp)[1].lower()
@@ -317,7 +352,7 @@ def zip_add(z, fp, arcname):
         z.write(fp, arcname, compress_type=method, compresslevel=6)
 
 
-def main():
+def main(*, stream_atlas=False):
     bump = "--bump" in sys.argv
     # --debug：出 debuggable 包，可用 adb run-as 直接读写存档。
     # 只在本地验证时用；发版永远不带这个参数（生产包必须不可调试）。
@@ -325,8 +360,7 @@ def main():
     # --atlas / --atlas-lite：把雅思词图（独立 React 应用）打进 assets/atlas/。
     # 默认不打 —— 它让 APK 从 3.7 MB 涨到 600 MB 以上，必须是显式选择。
     #   --atlas       全量：词库 + 插画 + 英美发音 + 雅思语境朗读
-    #   --atlas-lite  省掉 atlas/audio/ex/（雅思语境朗读，约 193 MB），
-    #                 单词发音和插画都在，听写题型仍可用
+    #   --atlas-lite  保留兼容参数，当前与 --atlas 一样包含全部词图素材
     atlas_mode = None
     if "--atlas" in sys.argv:
         atlas_mode = "full"
@@ -461,12 +495,13 @@ def main():
     print("  classes.dex  %.1f KB" % (os.path.getsize(dex_file) / 1024))
 
     # ── 4.5 同步雅思词图 ─────────────────────────────────
-    if atlas_mode:
+    if atlas_mode and not stream_atlas:
         sync_atlas(atlas_mode)
 
-    # 数学工具是独立目录，sync_atlas 不会碰它。
+    # 数学工具与紫微斗数都是独立目录，sync_atlas 不会碰它们。
     # 放这里校验是为了让缺文件在打包前就报错，而不是等用户装上发现没这个功能。
     check_math_assets()
+    check_ziwei_assets()
 
     # ── 5. 把 dex + assets 塞进 APK ─────────────────────
     print("\n▶ 把 classes.dex 与 assets 写入 APK")
@@ -478,14 +513,18 @@ def main():
         # assets/ 整棵目录打进去，保留相对路径。
         # 媒体（webp/mp3/woff2）用 STORED：它们本身已压缩，再 deflate
         # 只多花时间、几乎不减体积，还会让 WebView 每次解码多一步。
-        assets_dir = os.path.join(PROJ, "assets")
         n_asset = 0
-        if os.path.isdir(assets_dir):
+        sources = [(ASSETS, "assets/")]
+        if atlas_mode and stream_atlas:
+            sources.append((ATLAS_SRC, "assets/atlas/"))
+        for assets_dir, prefix in sources:
             for root, _, files in os.walk(assets_dir):
                 for f in files:
                     fp = os.path.join(root, f)
                     rel = os.path.relpath(fp, assets_dir).replace("\\", "/")
-                    zip_add(z, fp, "assets/" + rel)
+                    if prefix == "assets/atlas/" and atlas_mode == "lite" and rel.startswith(ATLAS_LITE_SKIP):
+                        continue
+                    zip_add(z, fp, prefix + rel)
                     n_asset += 1
         print("  classes.dex + %d 个 asset" % n_asset)
     print("  写入完成")
@@ -546,7 +585,7 @@ def main():
     if debug:
         print("\n  调试包已就绪，装它可以直接 run-as 改存档：")
         print("    adb install -r \"%s\"" % share)
-        print("    adb shell run-as com.zsb.plan cat shared_prefs/zsb_game.xml")
+        print("    adb shell run-as %s cat shared_prefs/zsb_game.xml" % PKG)
         return
 
     # 顺手把 pages/ 下的清单也生成了。

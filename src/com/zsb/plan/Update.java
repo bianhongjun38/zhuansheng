@@ -1,14 +1,19 @@
 package com.zsb.plan;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.ProgressDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -221,6 +226,15 @@ public class Update {
      * 当场测速决定 —— 同一台机器 20 分钟内 GitHub 直连能从 4183 KB/s
      * 掉到 297 KB/s，写死顺序一定会踩坑。
      */
+    /**
+     * 测速整轮的硬上限（毫秒）。
+     *
+     * 7 个候选源并发探测，正常 1~2 秒就出结果（1 MB 样本 @ 500 KB/s ≈ 2 s）。
+     * 给 5 秒是留够慢源的时间，同时保证用户点「立即更新」后
+     * **最迟 5 秒**一定能看见弹窗 —— 而不是等某个卡死的 DNS 解析拖满 8 秒。
+     */
+    private static final long PROBE_BUDGET_MS = 5000L;
+
     private static final String[] MIRROR_PREFIXES = {
             "https://gh.monlor.com/",
             "https://ghproxy.imciel.com/",
@@ -248,6 +262,8 @@ public class Update {
     private volatile String fallbackGithubUrl;
     /** 最近一次 findApk 看到的 GitHub 网页直链（供候选池使用）。 */
     private volatile String lastWebUrl;
+    /** 上一个被 fetchFromGithub 解析到的资产字节数；-1 = 没拿到。 */
+    private volatile long lastAssetSize = -1L;
     /** GitHub 那个 Release 的版本号，用来确认清单与资产是不是同一版。 */
     private volatile int fallbackGithubCode = 0;
 
@@ -271,33 +287,48 @@ public class Update {
     public boolean isSkipped(String ver) {
         if (ver == null || ver.length() == 0) return false;
         try {
-            Store s = new Store(act);
-            String v = s.kvGet(KV_SKIP_VER, null);
+            String v = store().kvGet(KV_SKIP_VER, null);
             return v != null && parseVer(v) == parseVer(ver);
         } catch (Exception e) {
             return false;
         }
     }
 
+    /**
+     * 拿一个可复用的 Store。
+     *
+     * 以前每个 kv 读写都 `new Store(act)` —— 那是整个 SQLiteOpenHelper，
+     * 虽然 Android 会缓存底层连接不会真的重开库，但每次多一个对象、
+     * 多一次 getWritableDatabase() 的同步开销，而调用点全在
+     * UI 线程（skip/clearSkip/skippedVersion 都由按钮直接触发）。
+     * 一个进程内只需要一个就够。
+     */
+    private Store store;
+
+    private Store store() {
+        if (store == null) store = new Store(act);
+        return store;
+    }
+
     /** 记下「忽略此版本」。只影响这一个版本号。 */
     public void skip(String ver) {
         if (ver == null || ver.length() == 0) return;
         try {
-            new Store(act).kvSet(KV_SKIP_VER, ver);
+            store().kvSet(KV_SKIP_VER, ver);
         } catch (Exception ignored) { }
     }
 
     /** 取消忽略（设置页「恢复更新提示」用）。 */
     public void clearSkip() {
         try {
-            new Store(act).kvSet(KV_SKIP_VER, null);
+            store().kvSet(KV_SKIP_VER, null);
         } catch (Exception ignored) { }
     }
 
     /** 当前被忽略的版本号，没有则 null。 */
     public String skippedVersion() {
         try {
-            return new Store(act).kvGet(KV_SKIP_VER, null);
+            return store().kvGet(KV_SKIP_VER, null);
         } catch (Exception e) {
             return null;
         }
@@ -336,8 +367,27 @@ public class Update {
                         if (!silent) toastOnUi("新版没有找到安装包");
                         return;
                     }
+                    // ⚠ 这里**必须**在后台线程算 buildSources，不能挪进 ui.post。
+                    //
+                    // 2026-10-31 线上事故：原实现把 buildSources(lt) 写在 ui.post
+                    // 的 Runnable 里，而那是在**主线程**执行的。buildSources 会调
+                    // rankSources()，后者对 7 个候选源各起一个线程做 1 MB 测速，
+                    // 然后 join(8000) —— 主线程于是被阻塞最多 8 秒×轮次。
+                    // 安卓的 ANR 阈值是 5 秒：点「立即更新」后界面彻底冻住、
+                    // 触摸事件全部排队，用户看到的就是「点更新就卡死」，
+                    // 随后系统弹 ANR / 直接杀掉进程。重开时如果上次
+                    // /cache/update.apk 正被写、或弹窗状态残留，就表现为
+                    // 卡在主界面。这是**网络测速跑在 UI 线程**的教科书案例。
+                    //
+                    // 顺序：后台测速 → 只把「弹窗」这个动作 post 回主线程。
+                    final java.util.List<String> sources = buildSources(lt);
+                    // 清单声明的包大小也一起带过去，供下载完成后对账。
+                    final long expectSize = lt.apkSize;
                     ui.post(new Runnable() {
-                        public void run() { askUpdate(lt.ver, lt.notes, buildSources(lt)); }
+                        public void run() {
+                            if (act == null || act.isFinishing() || act.isDestroyed()) return;
+                            askUpdate(lt.ver, lt.notes, sources, expectSize);
+                        }
                     });
                 } catch (Exception e) {
                     if (!silent) toastOnUi("检查失败：" + e.getClass().getSimpleName());
@@ -363,6 +413,17 @@ public class Update {
          * 两者都进候选池，由 rankSources() 测速决定用谁。
          */
         String webUrl;
+
+        /**
+         * 清单里声明的安装包字节数；-1 = 清单没写（老清单 / GitHub 没填）。
+         *
+         * 为什么要有这一道：下载侧的总长度是从 HTTP `Content-Range` 探出来的，
+         * 与清单各说各话。遇到重发同名 hotfix、CDN 混布、镜像缓存了旧包时，
+         * 会下载到一个「长度自洽、版本号也合法」但内容不是你要的那个包，
+         * 一路绿灯到装包才报「解析包出现问题」，用户只能整包重下。
+         * 有了这个数就能在**安装之前**主动对账。
+         */
+        long apkSize = -1;
     }
 
     /**
@@ -440,6 +501,7 @@ public class Update {
             // 国内这一步经常要 1~3 秒，能省则省。
             String direct = o.optString("apkUrl", "");
             if (direct.length() > 0) lt.apkUrl = direct;
+            lt.apkSize = o.optLong("apkSize", -1L);
             // 清单里若给了网页直链，一并记下供镜像池使用。
             JSONObject gh = o.optJSONObject("github");
             if (gh != null) {
@@ -467,6 +529,7 @@ public class Update {
         lt.notes = rel.optString("body", "");
         lt.apkUrl = findApk(rel);
         lt.webUrl = lastWebUrl;
+        lt.apkSize = lastAssetSize;
         // 记下 GitHub 这一版的版本号。GitHub Release 靠打 tag 才产生，
         // 和 Pages 部署之间有天然时间差（实测 tag 曾长期停在 v1.5.24）。
         // 只有两边版本号一致时，这个地址才能当兜底源用。
@@ -643,6 +706,8 @@ public class Update {
             //   browser_download_url   = github.com 网页直链（可被镜像代理）
             // 它们进同一个候选池，由测速决定先用哪个。
             lastWebUrl = best.optString("browser_download_url", null);
+            // GitHub 的 assets[].size 就是权威字节数，直接拿来当对账基准。
+            lastAssetSize = best.optLong("size", -1L);
             String api = best.optString("url", "");
             if (api.startsWith("https://api.github.com/")) {
                 fallbackGithubUrl = api;
@@ -765,8 +830,19 @@ public class Update {
         // 以前是 6 秒 —— 那时样本只有 128 KB，6 秒够；
         // 换成 1 MB 后，一个 200 KB/s 的源要约 5 秒才读完，
         // 6 秒会把"慢但确实能用"的源判成死源。
+        // 统一截止时间：n 个源并行探测，总等待 = 最慢那个，**不是** n × 8 秒。
+        //
+        // 以前是 for 循环里逐个 join(8000)。因为探测本身是并行的，
+        // 逐个 join 在理想情况下总耗时也约等于最慢那个；但一旦某个
+        // 探测线程卡在 DNS 解析这类 join 中断不了的地方，就会依次
+        // 拖满 8 秒 —— 而这段代码现在虽然已移出 UI 线程（见 check()），
+        // 仍要保证用户点「立即更新」后别等半分钟才看见弹窗。
+        // 现在给整轮一个硬截止，超时的源按「测不出速度」排到最后。
+        final long deadline = System.currentTimeMillis() + PROBE_BUDGET_MS;
         for (int i = 0; i < n; i++) {
-            try { ts[i].join(8000); } catch (InterruptedException ignored) { }
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) break;
+            try { ts[i].join(left); } catch (InterruptedException ignored) { }
         }
 
         // 稳定排序：快的在前，测不出速度的在后，但保留原有相对次序。
@@ -854,35 +930,103 @@ public class Update {
     }
 
     private void askUpdate(String ver, String notes, final java.util.List<String> urls) {
+        askUpdate(ver, notes, urls, -1L);
+    }
+
+    private void askUpdate(String ver, String notes, final java.util.List<String> urls,
+                           final long expectSize) {
         // 三个源串行探测最长能拖到二十多秒（api.github.com 在国内经常超时）。
         // 这期间用户很可能已经返回、甚至把 Activity 关了。
         // 不拦一下就会 BadTokenException / "View not attached to window manager"。
         if (act == null || act.isFinishing() || act.isDestroyed()) return;
-        final java.util.List<String> url = urls;
-        String body = "当前 v" + localVersionName() + "，最新 v" + ver + "。";
-        if (notes != null && notes.trim().length() > 0) {
-            String n = notes.trim();
-            body += "\n\n" + (n.length() > 500 ? n.substring(0, 500) + "…" : n);
+        LinearLayout card = StudyUI.panel(act);
+        card.addView(StudyUI.text(act, "发现新版本", 24, StudyUI.TEXT, true));
+        TextView version = StudyUI.text(act, "v" + localVersionName() + "  →  v" + ver,
+                15, StudyUI.MINT, true);
+        addUpdateRow(card, version, 6);
+        if (notes != null && !notes.trim().isEmpty()) {
+            String changes = notes.trim();
+            TextView details = StudyUI.text(act, changes.length() > 500
+                    ? changes.substring(0, 500) + "…" : changes, 14, StudyUI.SECONDARY, false);
+            details.setLineSpacing(StudyUI.dp(act, 3), 1f);
+            addUpdateRow(card, details, 8);
         }
-        body += "\n\n覆盖安装不会丢失学习进度。"
-                + "\n如果提示「不允许安装」，在系统设置里允许本应用安装未知应用即可。";
+        TextView reminder = StudyUI.text(act, "覆盖安装会保留学习进度。"
+                + "\n如果系统阻止安装，请在设置中允许本应用安装更新。",
+                13, StudyUI.MUTED, false);
+        addUpdateRow(card, reminder, 10);
 
-        new AlertDialog.Builder(act)
-                .setTitle("发现新版本 v" + ver)
-                .setMessage(body)
-                .setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) { download(url); }
-                })
-                // 「以后再说」每次启动都还会问；「忽略此版本」不会。
-                // 两者都要保留：多数更新用户只是想推迟，不是不想要。
-                .setNeutralButton("忽略此版本", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int w) {
-                        skip(ver);
-                        toastOnUi("已忽略 v" + ver + "，不再提示（设置里可恢复）");
-                    }
-                })
-                .setNegativeButton("以后再说", null)
-                .show();
+        Dialog update = updateDialog(card);
+        TextView install = StudyUI.primary(act, "立即更新");
+        install.setOnClickListener(v -> {
+            update.dismiss();
+            download(urls, expectSize);
+        });
+        addUpdateRow(card, install, 16);
+        TextView later = StudyUI.button(act, "以后再说", StudyUI.RAISED, StudyUI.TEXT);
+        later.setOnClickListener(v -> update.dismiss());
+        addUpdateRow(card, later, 8);
+        TextView ignore = StudyUI.button(act, "忽略此版本", StudyUI.SURFACE, StudyUI.MUTED);
+        ignore.setOnClickListener(v -> {
+            skip(ver);
+            update.dismiss();
+            toastOnUi("已忽略 v" + ver + "，可在设置中恢复更新提示");
+        });
+        addUpdateRow(card, ignore, 4);
+        showUpdateDialog(update);
+    }
+
+    private void addUpdateRow(LinearLayout card, View view, int margin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = StudyUI.dp(act, margin);
+        card.addView(view, lp);
+    }
+
+    private Dialog updateDialog(LinearLayout card) {
+        Dialog dialog = new Dialog(act, android.R.style.Theme_Material_Dialog_NoActionBar);
+        ScrollView scroll = new ScrollView(act);
+        scroll.addView(card);
+        dialog.setContentView(scroll);
+        return dialog;
+    }
+
+    private void showUpdateDialog(Dialog dialog) {
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            int width = act.getResources().getDisplayMetrics().widthPixels - StudyUI.dp(act, 40);
+            window.setLayout(Math.min(width, StudyUI.dp(act, 440)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private final class DownloadProgress {
+        private final Dialog dialog;
+        private final ProgressBar progress;
+        private final TextView status;
+
+        DownloadProgress() {
+            LinearLayout card = StudyUI.panel(act);
+            card.addView(StudyUI.text(act, "正在下载更新", 21, StudyUI.TEXT, true));
+            status = StudyUI.text(act, "正在连接…", 14, StudyUI.SECONDARY, false);
+            addUpdateRow(card, status, 8);
+            progress = StudyUI.progress(act);
+            progress.setMax(100);
+            StudyUI.addProgress(card, progress);
+            dialog = updateDialog(card);
+            dialog.setCancelable(false);
+            showUpdateDialog(dialog);
+        }
+
+        void setProgress(int percent) {
+            progress.setProgress(percent);
+            status.setText(percent >= 100 ? "正在检查安装包…" : "已下载 " + percent + "%");
+        }
+
+        void dismiss() {
+            dialog.dismiss();
+        }
     }
 
     /**
@@ -898,14 +1042,14 @@ public class Update {
      * 20 MB 的包在国内掉一次线就全废，这个成本太高。
      */
     private void download(final java.util.List<String> urls) {
+        download(urls, -1L);
+    }
+
+    private void download(final java.util.List<String> urls, final long expectSize) {
         final java.util.List<String> sources = new java.util.ArrayList<>();
         for (String u : urls) if (u != null && !sources.contains(u)) sources.add(u);
 
-        final ProgressDialog pd = new ProgressDialog(act);
-        pd.setTitle("正在下载更新");
-        pd.setMessage("0%");
-        pd.setCancelable(false);
-        pd.show();
+        final DownloadProgress pd = new DownloadProgress();
 
         new Thread(new Runnable() {
             public void run() {
@@ -935,6 +1079,15 @@ public class Update {
                         // 那种文件系统装到一半会报"解析包出现问题"。
                         if (!looksLikeApk(out)) {
                             throw new Exception("下载内容不是有效安装包（" + got + " 字节）");
+                        }
+                        // 与清单对账。前面三道闸都只能证明"这是个合法 APK"，
+                        // 证明不了"这就是清单上那一版"。重发同名 hotfix、
+                        // 镜像缓存了旧包、CDN 混布时，会拿到一个长度自洽、
+                        // 版本号也够新的**别的包**，一路绿灯到装包才炸。
+                        // 清单里写了 apkSize 就必须对上（没写则跳过，不误伤老清单）。
+                        if (expectSize > 0 && got != expectSize) {
+                            throw new Exception("包大小与清单不符（" + got
+                                    + " / 应为 " + expectSize + " 字节）");
                         }
                         // 第三道校验：把包里真正的 versionName 读出来，
                         // 必须**严格大于**本机版本，否则绝不给安装器。
@@ -1033,7 +1186,7 @@ public class Update {
      * 分段失败**不直接放弃这个源**：退回单流仍可能成功。
      * 只有两条路都失败才换下一个源。
      */
-    private long fetchAny(String url, File out, final ProgressDialog pd) throws Exception {
+    private long fetchAny(String url, File out, final DownloadProgress pd) throws Exception {
         if (out.exists()) out.delete();
 
         final int[] pct = new int[1];
@@ -1046,7 +1199,7 @@ public class Update {
                     ui.post(new Runnable() {
                         public void run() {
                             if (act == null || act.isFinishing() || act.isDestroyed()) return;
-                            pd.setMessage(p + "%");
+                            pd.setProgress(p);
                         }
                     });
                 }
@@ -1061,7 +1214,7 @@ public class Update {
             ui.post(new Runnable() {
                 public void run() {
                     if (act == null || act.isFinishing() || act.isDestroyed()) return;
-                    pd.setMessage("100%");
+                    pd.setProgress(100);
                 }
             });
             return got;
@@ -1072,7 +1225,7 @@ public class Update {
         }
     }
 
-    private long fetchResumable(String start, File out, ProgressDialog pd) throws Exception {
+    private long fetchResumable(String start, File out, DownloadProgress pd) throws Exception {
         long have = out.exists() ? out.length() : 0;
         String target = start;
         HttpURLConnection c = null;
@@ -1139,7 +1292,7 @@ public class Update {
                     if (pct != lastPct) {
                         lastPct = pct;
                         ui.post(new Runnable() {
-                            public void run() { pd.setMessage(pct + "%"); }
+                            public void run() { pd.setProgress(pct); }
                         });
                     }
                 }

@@ -216,7 +216,27 @@ public class GQuiz {
         }
         if (pool.isEmpty()) return null;
 
-        GCard target = pool.get(rnd.nextInt(pool.size()));
+        // ── 目标唯一性优先（修饰包 P1，词汇塔报告缺陷 2 的出题侧一半）──
+        //
+        // 同义保底经常把 vacant / hollow 这种同义对放进同一手，两词的
+        // firstSense 相同（都叫「空的」），释义题题面对两张牌同时成立，
+        // 而 `answerCard` 按卡牌全等判题 —— 玩家点了另一张同义牌算冤枉错。
+        //
+        // 这里优先从「firstSense 在整副手牌中唯一」的牌里挑目标；
+        // 实在全是歧义词才退回随机（保持旧行为兜底）。
+        // 判题侧的另一半容差在 GBattleView.answerCard（修饰包 P5）。
+        List<GCard> unambiguous = new ArrayList<>();
+        for (GCard c : pool) {
+            boolean twin = false;
+            for (GCard o : pool) {
+                if (o == c) continue;
+                if (sameSense(firstSense(o.cn), firstSense(c.cn))) { twin = true; break; }
+            }
+            if (!twin) unambiguous.add(c);
+        }
+        GCard target = unambiguous.isEmpty()
+                ? pool.get(rnd.nextInt(pool.size()))
+                : unambiguous.get(rnd.nextInt(unambiguous.size()));
 
         switch (mode) {
             case 1:  {
@@ -281,7 +301,8 @@ public class GQuiz {
     /**
      * 把例句里的目标词替换成 ___。
      *
-     * words.json 的例句有 79% 含本词，但词形会变形（abandon → abandoned、
+     * 实测（修饰包 P8 注释校准）：1654 词里 965 词带例句，其中 98.3% 可挖空
+     * 成题；但词形会变形（abandon → abandoned、
      * ability → abilities），所以按「原形 → 去 e 加 ing/ed → 词干」的顺序试，
      * 找不到就返回 null 让上层换题型 —— 宁可换题，也不能出一个空格对不上
      * 任何手牌词的错题（那样玩家永远答不对）。
@@ -521,6 +542,13 @@ public class GQuiz {
             if (o.id.equals(c.id)) continue;
             if (handEn.contains(o.en.toLowerCase())) continue;   // 不能是别的牌
             if (key(o.cn).equals(key(c.cn))) continue;           // 同义不作干扰
+            // ── 修饰包 P2（词汇塔报告缺陷 3）─────────────────────
+            // 上面的字面相等拦不住两类「两个都说得通」的干扰项（实测 4552
+            // 道里 20 道）：同义组成员（area/zone、accordingly/hence）和
+            // 释义互含（iron/steel——steel 的释义里含「铁」）。mode4 的
+            // 判题有 sameSense 容差而 mode3 没有，所以这里必须在出题侧堵死。
+            if (sameSense(o.cn, c.cn)) continue;                 // 释义互含也算同义
+            if (G.synonym(o.id, c.id)) continue;                 // 同义组成员不作干扰
             if (!o.pos.equals(c.pos)) continue;                  // 词性不同白送分
             cand.add(o);
         }

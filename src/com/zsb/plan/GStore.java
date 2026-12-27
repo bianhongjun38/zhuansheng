@@ -440,6 +440,13 @@ public class GStore {
           .putString("items", "[]")
           .putString("battleNode", "")   // 重置这一局就不能留下"打到一半"的记录
           .putString("visited", "")
+          // ── 修饰包 P3（词汇塔报告缺陷 6）──────────────────────
+          // 原来这里漏了 "map"：resetRun 后 loadOrMakeMap() 拿到的还是
+          // 旧地图，advanceStep() 把玩家放回旧图第 2 行岔路口 ——
+          // 战败界面的「从第 1 层重新开始」实际是沿用旧图跳过第 1 行。
+          // 清掉后 loadOrMakeMap() 返回 null，地图页回到「生成地图」起点，
+          // 与地图页「重新生成地图」按钮（resetRun + setMap("")）语义一致。
+          .putString("map", "")
           .remove("curRow")
           .remove("curCol")
           .remove("curMaxHp")     // 新的一局，生命上限回到初始值

@@ -201,8 +201,27 @@ public class Store extends StateLogic {
             db.getWritableDatabase().execSQL(
                     "INSERT OR REPLACE INTO kv(k,v) VALUES('migrated',?)",
                     new Object[]{nowIso()});
-        } catch (Exception ignored) {
-            // 迁移失败就当新用户，不让 App 起不来
+        } catch (Exception e) {
+            // ── 2026-10-31 修（体检报告 H4）────────────────────────
+            // 原来这里是 catch (Exception ignored) {}，一句话都不留。
+            // 问题不在"吞异常"本身 —— App 起不来更糟，这个取舍是对的。
+            // 问题在**什么都没留下**：迁移失败后用户看到的是一个
+            // 干净的新手界面，而他记得自己学过两个月。
+            // 现场没法区分三种情况：
+            //   ① 真是新用户（根本没有 state_json）
+            //   ② 老数据损坏（deserialize 抛）
+            //   ③ 迁了一半（deserialize 成功、writeNow 抛，内存已被改脏）
+            // 第二种尤其危险：标记没写上，下次冷启动会**再试一遍**，
+            // 每次都是同样的异常，用户每次启动都慢一点且永远迁不过来。
+            //
+            // 改法：
+            //   · 记一行日志，至少售后能查（logcat 里 grep "迁移"）。
+            //   · 标记**仍然不写** —— 保留重试机会。老数据是用户攒的，
+            //     不能因为一次 IO 抖动就永久放弃。
+            //   · 不再让脏内存带着半迁移状态继续跑：直接把内存重置成
+            //     默认值，让界面显示"0 天"而不是一堆残缺条目。
+            android.util.Log.w("zsb-plan", "老数据迁移失败，本次按默认进度启动，下次启动会重试", e);
+            try { deserialize("{}"); } catch (Exception ignored) { }
         }
     }
 
@@ -344,6 +363,29 @@ public class Store extends StateLogic {
         return out;
     }
 
+    static final class WrongQuestion {
+        final String id, subject, snippet;
+        final int misses;
+
+        WrongQuestion(String id, String subject, String snippet, int misses) {
+            this.id = id;
+            this.subject = subject;
+            this.snippet = snippet;
+            this.misses = misses;
+        }
+    }
+
+    List<WrongQuestion> wrongQuestions() {
+        List<WrongQuestion> questions = new ArrayList<>();
+        SQLiteDatabase database = db.getReadableDatabase();
+        try (Cursor rows = database.rawQuery("SELECT i,s,q,n FROM wrong ORDER BY ts DESC, i", null)) {
+            while (rows.moveToNext()) {
+                questions.add(new WrongQuestion(rows.getString(0), rows.getString(1), rows.getString(2), rows.getInt(3)));
+            }
+        }
+        return questions;
+    }
+
     /** 错题本总数。 */
     public int wrongCount() {
         SQLiteDatabase r = db.getReadableDatabase();
@@ -368,6 +410,20 @@ public class Store extends StateLogic {
         w.delete("timing", null, null);
         w.delete("notes", null, null);
         w.delete("hard", null, null);
+
+        // ↓ 2026-10-31 补：这两张表以前漏清，症状是「清空进度后错题本照旧、
+        //   已清零的用户还挂着旧战绩上报排行榜」。
+        //
+        // wrong 是错题库 —— 用户点「清空全部进度」的语义期望里，
+        //   错题本当然该一起没了（否则下次打开还是那批错题）。
+        // eng_round 是英语五练的待上报行（up=0 表示还没上报）。
+        //   只清本地不报，等于用户以为自己归零了、榜单上还留着旧分。
+        //
+        // 注意：这里**不**动 eng_word（五练进度）与 GStore 的金币/地图存档，
+        //   那属于另一个语义决定（要不要连五练进度一起清），
+        //   由产品侧另行确认，避免这次顺手改出一个用户没预期的行为。
+        try { w.delete("wrong", null, null); } catch (Exception ignored) { }
+        try { w.delete("eng_round", null, null); } catch (Exception ignored) { }
     }
 
     /** 默写框每敲一个字都走这里 —— 700ms 合并一次写盘。 */

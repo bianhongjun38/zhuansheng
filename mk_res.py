@@ -1,77 +1,46 @@
-# -*- coding: utf-8 -*-
-"""生成 Android 原生 App 的图标资源（各密度 PNG）。
+"""Generate the Android launcher icon at each supported display density."""
 
-不依赖 Android Studio / VectorDrawable：直接出 PNG，
-丢进 res/drawable-*dpi/，aapt2 会自动按密度挑。
-"""
-import os, sys
-sys.stdout.reconfigure(encoding="utf-8")
-from PIL import Image, ImageDraw, ImageFont
+from pathlib import Path
 
-ROOT = r"E:\小黑盒运营\cq-zhuanshengbens\mobile"
-BG   = (20, 22, 28, 255)
-FG   = (124, 108, 240, 255)
-TXT  = (240, 242, 248, 255)
-ACC  = (232, 154, 157, 255)
-RING = (60, 64, 80, 255)
-
-# 密度 → 图标边长（px）
-DENS = {
-    "mdpi":    48,
-    "hdpi":    72,
-    "xhdpi":   96,
-    "xxhdpi":  144,
-    "xxxhdpi": 192,
-}
+from PIL import Image, ImageDraw
 
 
-def pick_font(px):
-    for p in [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc",
-              r"C:\Windows\Fonts\simhei.ttf"]:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, px)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+ROOT = Path(__file__).resolve().parent / "res"
+DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+BACKGROUND = "#0B161B"
+BORDER = "#29434B"
+MOUNTAIN = "#234440"
+FOREGROUND = "#76E4C4"
+SUN = "#FFB57B"
 
 
-def make(size, round_corner=True):
-    S = size * 4
-    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    if round_corner:
-        d.rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.22), fill=BG)
-    else:
-        d.rectangle([0, 0, S, S], fill=BG)
+def make_icon(size):
+    scale = size * 4 / 48
+    width = size * 4
+    image = Image.new("RGBA", (width, width))
+    draw = ImageDraw.Draw(image)
 
-    cx = cy = S // 2
-    R = int(S * 0.33)
-    w = max(2, int(S * 0.055))
-    d.arc([cx - R, cy - R, cx + R, cy + R], start=-90, end=200, fill=FG, width=w)
-    d.arc([cx - R, cy - R, cx + R, cy + R], start=200, end=270, fill=RING, width=w)
+    def points(*coords):
+        return tuple(round(coord * scale) for coord in coords)
 
-    f = pick_font(int(S * 0.33))
-    ch = "专"
-    bb = d.textbbox((0, 0), ch, font=f)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    d.text((cx - tw / 2 - bb[0], cy - th / 2 - bb[1]), ch, font=f, fill=TXT)
-
-    dot = int(S * 0.06)
-    dx, dy = int(cx + R * 0.72), int(cy - R * 0.72)
-    d.ellipse([dx - dot, dy - dot, dx + dot, dy + dot], fill=ACC)
-    return im.resize((size, size), Image.LANCZOS)
+    draw.rounded_rectangle(points(1, 1, 47, 47), radius=round(11 * scale),
+                           fill=BACKGROUND, outline=BORDER, width=round(1.5 * scale))
+    draw.ellipse(points(31.5, 9.5, 39, 17), fill=SUN)
+    draw.polygon(points(6.5, 34, 18.2, 16.4, 26.3, 27, 31, 22.3, 41.5, 34, 41.5, 38, 6.5, 38),
+                 fill=MOUNTAIN)
+    draw.line(points(7, 34, 18.2, 16.4, 26.3, 27, 31, 22.3, 41, 34), fill=FOREGROUND,
+              width=round(2.2 * scale), joint="curve")
+    draw.line(points(16, 41, 19.5, 38, 26.1, 36.6, 27.9, 35, 26.2, 33.3, 26.7, 31.7),
+              fill=SUN, width=round(1.4 * scale), joint="curve")
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
-total = 0
-for dens, px in DENS.items():
-    outdir = os.path.join(ROOT, "res", "drawable-" + dens)
-    os.makedirs(outdir, exist_ok=True)
-    p = os.path.join(outdir, "ic_launcher.png")
-    make(px).save(p)
-    print("  %-28s %4dpx  %6d B" % ("drawable-%s/ic_launcher.png" % dens, px, os.path.getsize(p)))
-    total += 1
+def main():
+    for density, size in DENSITIES.items():
+        folder = ROOT / f"drawable-{density}"
+        folder.mkdir(parents=True, exist_ok=True)
+        make_icon(size).save(folder / "ic_launcher.png", optimize=True)
 
-# 通知栏/状态栏用的单色小图标（不必须，但留一个干净的白版）
-outdir = os.path.join(ROOT, "res", "drawable-xxxhdpi")
-print("共生成 %d 个图标" % total)
+
+if __name__ == "__main__":
+    main()

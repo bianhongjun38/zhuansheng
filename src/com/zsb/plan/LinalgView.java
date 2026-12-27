@@ -1,6 +1,6 @@
 package com.zsb.plan;
 
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -34,22 +34,22 @@ import android.widget.TextView;
 public class LinalgView extends LinearLayout {
 
     // ── 配色（沿用全局深色调）────────────────────────────
-    private static final int C_BG = 0xFF14161C;
-    private static final int C_BG2 = 0xFF1B1E26;
-    private static final int C_BG3 = 0xFF262A34;
-    private static final int C_FG = 0xFFE8EAF0;
-    private static final int C_FG2 = 0xFFC3C9D6;
-    private static final int C_FG3 = 0xFF6B7282;
-    private static final int C_TEAL = 0xFF3ECFAD;
-    private static final int C_AMBER = 0xFFE0A94A;
-    private static final int C_RED = 0xFFE05A54;
-    private static final int C_BLUE = 0xFF2575FC;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_AMBER = StudyUI.AMBER;
+    private static final int C_RED = StudyUI.PINK;
+    private static final int C_BLUE = StudyUI.TEAL;
 
     private final MainActivity act;
     private MatCanvas canvas;
     private EditText[] et = new EditText[4];
     private TextView tvDesc, tvInfo;
-    private AlertDialog dlg;
+    private Dialog dlg;
 
     /** 当前 / 目标矩阵。动画在这两者之间插值。 */
     private Linalg.Mat cur = new Linalg.Mat(1.5, 0.5, 0.5, 1.0);
@@ -72,7 +72,7 @@ public class LinalgView extends LinearLayout {
 
     private void build() {
         TextView title = new TextView(act);
-        title.setText("线性变换 · 2×2 矩阵");
+        title.setText("2 × 2 矩阵");
         title.setTextSize(19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(C_FG);
@@ -81,7 +81,7 @@ public class LinalgView extends LinearLayout {
         TextView sub = new TextView(act);
         sub.setText("改矩阵，看平面怎么被拉扯。金色虚线是特征方向 —— "
                 + "沿它的向量只变长不转向。");
-        sub.setTextSize(11.5f);
+        sub.setTextSize(13);
         sub.setTextColor(C_FG3);
         sub.setPadding(0, dp(4), 0, dp(10));
         addView(sub);
@@ -103,7 +103,7 @@ public class LinalgView extends LinearLayout {
 
         // ── 读数 ──
         tvInfo = new TextView(act);
-        tvInfo.setTextSize(11.5f);
+        tvInfo.setTextSize(13);
         tvInfo.setTextColor(C_FG2);
         tvInfo.setPadding(dp(2), dp(8), dp(2), dp(6));
         tvInfo.setLineSpacing(dp(3), 1f);
@@ -179,9 +179,11 @@ public class LinalgView extends LinearLayout {
                 GradientDrawable g = new GradientDrawable();
                 g.setCornerRadius(dp(6));
                 g.setColor(C_BG3);
-                e.setBackground(g);
+                e.setMinHeight(dp(44));
+                e.setContentDescription("第 " + (r + 1) + " 行，第 " + (c + 1) + " 列");
+                e.setBackground(StudyUI.field(act));
                 e.setPadding(dp(4), dp(5), dp(4), dp(5));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(52), dp(30));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.leftMargin = dp(3);
                 lp.rightMargin = dp(3);
                 e.setLayoutParams(lp);
@@ -197,12 +199,13 @@ public class LinalgView extends LinearLayout {
         go.setText("变换");
         go.setTextSize(13);
         go.setTypeface(Typeface.DEFAULT_BOLD);
-        go.setTextColor(0xFF10131A);
+        go.setTextColor(StudyUI.BG);
         go.setGravity(Gravity.CENTER);
         GradientDrawable gg = new GradientDrawable();
         gg.setCornerRadius(dp(8));
         gg.setColor(C_TEAL);
-        go.setBackground(gg);
+        go.setBackground(StudyUI.touch(act, C_TEAL, 12, 0));
+        go.setMinHeight(dp(48));
         go.setPadding(dp(14), dp(9), dp(14), dp(9));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -342,13 +345,13 @@ public class LinalgView extends LinearLayout {
         sv.addView(body, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        dlg = new AlertDialog.Builder(act, android.R.style.Theme_Material_NoActionBar)
-                .setView(sv)
-                .setNegativeButton("关闭", (d, w) -> d.dismiss())
-                .create();
-        if (dlg.getWindow() != null) {
-            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        }
+        dlg = StudyUI.dialog(act);
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(VERTICAL);
+        root.setBackgroundColor(C_BG);
+        root.addView(StudyUI.header(act, "线性变换", () -> dlg.dismiss()));
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlg.setContentView(root);
         dlg.show();
     }
 
@@ -375,15 +378,15 @@ public class LinalgView extends LinearLayout {
             super(c);
             pGrid.setStyle(Paint.Style.STROKE);
             pGrid.setStrokeWidth(dp0(0.8f));
-            pGrid.setColor(0xFF2A2E38);
+            pGrid.setColor(StudyUI.LINE);
 
             pAxis.setStyle(Paint.Style.STROKE);
             pAxis.setStrokeWidth(dp0(1.3f));
-            pAxis.setColor(0xFF3E4552);
+            pAxis.setColor(0xFF527278);
 
             pBlue.setStyle(Paint.Style.STROKE);
             pBlue.setStrokeWidth(dp0(1.1f));
-            pBlue.setColor(0x882575FC);
+            pBlue.setColor(0x8862D5D0);
 
             pFill.setStyle(Paint.Style.FILL);
 
@@ -457,9 +460,9 @@ public class LinalgView extends LinearLayout {
             }
             path.close();
             // 翻面（det<0）用红色，正常用蓝色 —— 一眼看出手性变了没有
-            pFill.setColor(det > 0 ? 0x332575FC : 0x33E05A54);
+            pFill.setColor(det > 0 ? 0x3362D5D0 : 0x33FF9DAD);
             c.drawPath(path, pFill);
-            pFill.setColor(det > 0 ? 0x552575FC : 0x55E05A54);
+            pFill.setColor(det > 0 ? 0x5562D5D0 : 0x55FF9DAD);
             pFill.setStyle(Paint.Style.STROKE);
             pFill.setStrokeWidth(dp0(1.2f));
             c.drawPath(path, pFill);

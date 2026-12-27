@@ -176,8 +176,24 @@ final class ParallelFetch {
         final String finalUrl = p.url;
         final long[][] segs = plan(total, conns);
 
+        // ⚠ 共享 raf 本身不危险，危险的是用 raf.seek + raf.write。
+        //
+        // 原实现在 pull() 里写 raf.seek(cur) 然后 raf.write(...)。
+        // seek 只移动**这个对象**的隐式文件指针，两步之间不是原子的：
+        // 线程 A seek 到 100 MB 后没来得及写，线程 B seek 到 300 MB 并写了，
+        // 回到 A 时它的数据就落在 300 MB 处 —— 互相踩偏移，APK 字节错乱。
+        // 而 done 累加的总数依然等于 total、长度校验依然通过、zip 头也正常，
+        // **一路绿灯到装包才炸**（「解析包出现问题」，重下还可能再中）。
+        // 修法见 pull()：改用 FileChannel 的定位写。
+        //
+        // 共享一个 RandomAccessFile 是可以的 —— 前提是写入必须走
+        // FileChannel 的**定位写**（见 pull() 的说明）。
+        // 每个 worker 写自己的固定区间，区间由 plan() 保证互不重叠。
         final RandomAccessFile raf = new RandomAccessFile(out, "rw");
         try {
+            // 先把文件扩到最终大小。
+            // 这一步在手机上其实很便宜：Linux 的 ext4/f2fs 用 fallocate/稀疏写，
+            // 只是改 inode 的 size 字段，不会真的把 447 MB 写一遍。
             raf.setLength(total);
             final AtomicLong done = new AtomicLong(0);
             final AtomicInteger next = new AtomicInteger(0);
@@ -230,6 +246,24 @@ final class ParallelFetch {
 
     /**
      * 拉一段。失败按指数退避重试，**从已下到的位置接着下**，不重头来。
+     *
+     * <h3>为什么用 FileChannel 定位写，而不是 raf.seek + raf.write</h3>
+     * 8 个 worker 共享同一个 RandomAccessFile。而 raf.seek(cur) 只是移动
+     * **这个对象**的隐式文件指针，seek 和 write 是两次独立的系统调用，
+     * 中间可以被别的线程插进来：
+     *
+     *   线程 A: seek(100MB)          ← 指针到 100MB
+     *   线程 B: seek(300MB); write() ← 写到 300MB，指针留在 300MB 之后
+     *   线程 A: write()              ← 这包数据落到了 300MB 处，A 段错、B 段被覆盖
+     *
+     * 后果特别隐蔽：done 累加的总数仍等于 total、长度校验仍通过、
+     * zip 魔数仍正常（文件头恰好是最后写的、不一定被踩），
+     * 一路绿灯到装包才报「解析包出现问题」，而用户重下还可能再中。
+     *
+     * FileChannel.write(ByteBuffer, long position) 是按规范**线程安全**的
+     * 定位写：它不移动隐式 position，内核按 O_POSITIONED 语义直接落到
+     * 指定偏移，不存在"先定位再写"的两步窗口。
+     * 顺序写大块数据时它还有个小优势 —— 不需要额外的 seek 系统调用。
      */
     private static void pull(String url, long[] seg, RandomAccessFile raf,
                              AtomicLong done, long total, Listener l,
@@ -237,6 +271,8 @@ final class ParallelFetch {
             throws Exception {
         long cur = seg[0];
         Exception last = null;
+        final java.nio.channels.FileChannel ch = raf.getChannel();
+
         for (int attempt = 0; attempt < SEG_RETRY; attempt++) {
             if (stop.get()) throw new Exception("已中止");
             HttpURLConnection c = null;
@@ -257,8 +293,12 @@ final class ParallelFetch {
                         if (stop.get() || (l != null && l.cancelled())) {
                             throw new Exception("已中止");
                         }
-                        raf.seek(cur);
-                        raf.write(buf, 0, n);
+                        // 定位写：不触碰共享的隐式 position，多线程互不干扰。
+                        java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(buf, 0, n);
+                        long pos = cur;
+                        while (bb.hasRemaining()) {
+                            pos += ch.write(bb, pos);
+                        }
                         cur += n;
                         long d = done.addAndGet(n);
                         if (l != null) l.onBytes(d, total);

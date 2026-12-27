@@ -1,8 +1,10 @@
 package com.zsb.plan;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.widget.ScrollView;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -19,32 +21,31 @@ import java.util.Random;
 /**
  * 词汇塔模式主界面：地图 + 状态 + 进入战斗。
  *
- * 地图做成「一条路线一张卡」而不是画节点图，原因很实际：
- * 手机上画带分支的节点图要么太挤点不准，要么得引第三方控件；
- * 而 4 条路线、每条 10~12 个节点，用列表反而一眼能看完全局。
  */
 public class GModeView extends LinearLayout {
 
-    private static final int C_BG     = 0xFF14161C;
-    private static final int C_BG2    = 0xFF1C1F27;
-    private static final int C_BG3    = 0xFF262A34;
-    private static final int C_LINE   = 0xFF2C313C;
-    private static final int C_FG     = 0xFFE8EAF0;
-    private static final int C_FG2    = 0xFFA8AEBC;
-    private static final int C_FG3    = 0xFF6B7282;
-    private static final int C_PURPLE = 0xFF7C6CF0;
-    private static final int C_TEAL   = 0xFF2FA8A0;
-    private static final int C_ORANGE = 0xFFE0873F;
-    private static final int C_GREEN  = 0xFF4BBF8A;
-    private static final int C_RED    = 0xFFE05B5B;
-    private static final int C_AMBER  = 0xFFE0A94A;
+    private static final int C_BG = StudyUI.BG;
+    private static final int C_BG2 = StudyUI.SURFACE;
+    private static final int C_BG3 = StudyUI.RAISED;
+    private static final int C_LINE = StudyUI.LINE;
+    private static final int C_FG = StudyUI.TEXT;
+    private static final int C_FG2 = StudyUI.SECONDARY;
+    private static final int C_FG3 = StudyUI.MUTED;
+    private static final int C_PURPLE = StudyUI.MINT;
+    private static final int C_TEAL = StudyUI.TEAL;
+    private static final int C_ORANGE = StudyUI.PEACH;
+    private static final int C_GREEN = 0xFF8CDFAB;
+    private static final int C_RED = StudyUI.PINK;
+    private static final int C_AMBER = StudyUI.AMBER;
 
     private final GStore store;
     private final GameData data;
     private final Random rnd = new Random();
 
     private LinearLayout body;
-    private android.widget.ScrollView scroller;
+    private ScrollView scroller;
+    private TextView headerTitle;
+    private TextView headerStatus;
     private GBattleView battleView;
     private Runnable onExit;
 
@@ -61,56 +62,34 @@ public class GModeView extends LinearLayout {
     public void setOnExit(Runnable r) { onExit = r; }
 
     private void build() {
-        removeAllViews();
-
-        // 顶栏
         LinearLayout head = new LinearLayout(getContext());
-        head.setOrientation(HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(14), dp(12), dp(14), dp(8));
+        head.setPadding(dp(16), dp(8), dp(16), dp(8));
 
-        TextView back = tv("← 返回", 13, C_FG3);
-        back.setPadding(0, dp(4), dp(12), dp(4));
+        TextView back = StudyUI.button(getContext(), "‹", C_BG2, C_PURPLE);
+        back.setTextSize(26);
+        back.setContentDescription("返回学习");
         back.setOnClickListener(v -> { if (onExit != null) onExit.run(); });
-        head.addView(back);
+        head.addView(back, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView title = tv("词汇塔", 17, C_FG);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title);
-
+        LinearLayout labels = new LinearLayout(getContext());
+        labels.setOrientation(VERTICAL);
+        labels.setPadding(dp(12), 0, 0, 0);
+        headerTitle = StudyUI.text(getContext(), "词汇塔", 22, C_FG, true);
+        headerStatus = tv("", 12, C_FG2);
+        labels.addView(headerTitle);
+        labels.addView(headerStatus);
+        head.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addView(head);
-
-        // 状态信息单独占一行，不再挤在「返回 / 词汇塔」右边。
-        //
-        // 原来它和标题同一行、weight=1 抢剩余宽度，360dp 上只够写
-        // 「第 14 层 · 第 2 张地图 · 特殊词 0 道」，
-        // 后面的「具 0」被折到第二行，而且因为 gravity=RIGHT，
-        // 折下来的那半截还靠右对齐 —— 读起来像乱码。
-        // 给它整行宽度，一行放得下，也不用再靠折行。
-        TextView info = tv("", 12, C_AMBER);
-        info.setId(android.R.id.text1);
-        LinearLayout infoWrap = new LinearLayout(getContext());
-        infoWrap.setOrientation(HORIZONTAL);
-        infoWrap.setPadding(dp(14), 0, dp(14), dp(9));
-        infoWrap.addView(info, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        addView(infoWrap);
-
-        View line = new View(getContext());
-        line.setBackgroundColor(C_LINE);
-        addView(line, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         body = new LinearLayout(getContext());
         body.setOrientation(VERTICAL);
-        body.setPadding(dp(12), dp(10), dp(12), dp(24));
-        scroller = new android.widget.ScrollView(getContext());
+        body.setPadding(dp(16), dp(8), dp(16), dp(24));
+        scroller = new ScrollView(getContext());
         scroller.setFillViewport(true);
+        scroller.setClipToPadding(false);
         scroller.addView(body);
-        scroller.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        addView(scroller);
+        addView(scroller, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
     }
 
     /**
@@ -136,7 +115,7 @@ public class GModeView extends LinearLayout {
         }
         if (scroller != null) scroller.setVisibility(View.VISIBLE);
         restoreUnfinishedFight();
-        renderMap();
+        if (battleView == null) renderMap();
     }
 
     /**
@@ -248,155 +227,195 @@ public class GModeView extends LinearLayout {
      * 和 GBattle 开局的处理保持一致。
      */
     private void updateHead() {
-        TextView info = findViewById(android.R.id.text1);
-        if (info == null) return;
+        if (battleView != null) {
+            headerTitle.setText("词汇塔 · 第 " + store.floorNo() + " 层");
+            headerStatus.setVisibility(GONE);
+            return;
+        }
+        headerTitle.setText("词汇塔");
         int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
-        int hp = store.curHp();
-        if (hp < 0) hp = maxHp;
-        // 顶栏一行放完。三个设计决定：
-        //
-        //   ① 「层数」只认 store.floorIndex()。这里曾经和地图行号、
-        //      历史最高层三套口径并存，同一个「第 3 层」指的不是一回事。
-        //   ② 不显示 Lv. —— 等级直接等于层数，并排写是同一个数字写两遍。
-        //      加成（伤害 / 能量上限）照常生效，只是不给它单独的显示。
-        //   ③ 标签全部压短（「第几张地图」→「第2图」、「特殊词」→「特殊」）。
-        //      原来那版第二行末尾的「道具 0」会被折到第三行，而且因为
-        //      gravity=RIGHT，折下来的半截还靠右对齐，看着像乱码。
-        //      现在整行最坏情况（99/99 血、9999 金、99 层 99 图 99 特殊 99 道具）
-        //      实测 270px，可用宽度 332dp，留足余量。
-        info.setText("❤" + Math.min(hp, maxHp) + "/" + maxHp
-                + "　✦" + store.gold()
-                + "　第" + store.floorNo() + "层"
-                + "　第" + (store.layer() + 1) + "图"
-                + "　特殊" + store.specialCount()
-                + "　道具" + store.itemCount());
-        // 残血提醒：整个顶栏染红，比只改一段数字更醒目
-        boolean low = hp * 100 < maxHp * 30;
-        info.setTextColor(low ? C_RED : (hp * 100 < maxHp * 60 ? C_AMBER : C_FG));
+        int hp = store.curHp() < 0 ? maxHp : Math.min(store.curHp(), maxHp);
+        headerStatus.setVisibility(VISIBLE);
+        headerStatus.setText("生命 " + hp + " / " + maxHp + "    金币 " + store.gold());
+        headerStatus.setTextColor(hp * 100 < maxHp * 30 ? C_RED : C_FG2);
     }
 
     // ── 地图 ─────────────────────────────────────────────
 
-    /**
-     * 画地图。
-     *
-     * 自上而下一层层画，每层横排该层所有节点。**只有从玩家当前位置能走到的
-     * 节点才可点**，其余全部只展示 —— 这就是「自主选路」的来源。
-     */
     private void renderMap() {
         body.removeAllViews();
         updateHead();
+        scroller.post(() -> scroller.scrollTo(0, 0));
 
         GameData.RouteMap map = loadOrMakeMap();
         if (map == null) {
+            SummitArt art = new SummitArt(getContext(), SummitArt.TRAIL, C_PURPLE);
+            art.setBackground(round(C_BG2, 18, C_LINE));
+            art.setClipToOutline(true);
+            LinearLayout.LayoutParams artwork = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(122));
+            artwork.bottomMargin = dp(12);
+            body.addView(art, artwork);
+
             LinearLayout intro = box();
-            intro.addView(title("开始一局"));
-            intro.addView(sub("树枝状地图：每层 1~3 个节点，走哪条由你决定。"));
-            intro.addView(sub("战斗 / 商店 / 篝火 / 宝箱 / 精英，五种格子各有用途。"));
-        intro.addView(sub("打赢精英必掉特殊词或道具 —— 想要更多被动就往精英走。"));
-            intro.addView(bigBtn("生成地图", C_PURPLE, this::newMap));
+            intro.addView(StudyUI.text(getContext(), "开始攀登", 30, C_FG, true));
+            intro.addView(sub("答对词义才能用词牌攻击。每回合可以用能量攻击或留下手牌。"));
+            intro.addView(bigBtn("开始新路线", C_PURPLE, this::newMap));
             body.addView(intro);
             return;
         }
 
         int row = store.curRow();
         int col = store.curCol();
-        if (row < 0 || row >= map.rows()) { row = 0; store.setPos(0, 0); col = 0; }
-
-        List<GameData.Node> curLayer = map.row(row);
-
-        // col == -1 表示「刚打完上一格的战斗，还没在这一层选格子」。
-        // 这种状态下**整层所有非末层节点都可选** —— 这正是分叉的意义：
-        // 打完一架，你站在岔路口，往左往右自己挑。
-        boolean forkPending = (col < 0 || col >= curLayer.size());
-        GameData.Node here = forkPending ? null : curLayer.get(col);
-
-        // 玩家下一步能去的节点下标集合
-        java.util.Set<Integer> reachable = new java.util.HashSet<>();
-        if (forkPending) {
-            // 岔路口：这一层全部可选
-            for (int i = 0; i < curLayer.size(); i++) reachable.add(i);
+        if (row < 0 || row >= map.rows()) {
+            row = 0;
+            col = 0;
+            store.setPos(0, 0);
+        }
+        List<GameData.Node> current = map.row(row);
+        boolean choosing = col < 0 || col >= current.size();
+        final int nextRow = choosing ? row : row + 1;
+        List<Integer> reachable = new ArrayList<>();
+        if (choosing) {
+            for (int i = 0; i < current.size(); i++) reachable.add(i);
         } else {
-            for (int idx : here.next) reachable.add(idx);
+            for (int index : current.get(col).next) reachable.add(index);
         }
 
-        LinearLayout hdr = box();
-        // 标题原来写「第 row+1 / rows 层」，那是「这张图里的第几行」，
-        // 和顶栏的层数、排行榜的层数完全不是一个东西，玩家必然疑惑。
-        // 现在统一成：总第几层，并注明这是第几张图的第几行。
-        hdr.addView(title("第 " + store.floorNo() + " 层"));
-        hdr.addView(sub("第 " + (store.layer() + 1) + " 张图 · 第 "
-                + (row + 1) + "/" + map.rows() + " 行"));
-        hdr.addView(sub("金币 " + store.gold() + "    答对 " + store.right()
-                + " / 答错 " + store.wrong()));
-        body.addView(hdr);
+        LinearLayout status = box();
+        LinearLayout statusRow = new LinearLayout(getContext());
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout floor = new LinearLayout(getContext());
+        floor.setOrientation(VERTICAL);
+        floor.addView(StudyUI.text(getContext(), "第 " + store.floorNo() + " 层", 28, C_FG, true));
+        floor.addView(sub("路线 " + (store.layer() + 1) + "  ·  进度 " + (row + 1) + " / " + map.rows()));
+        statusRow.addView(floor, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView bag = StudyUI.button(getContext(), "背包", C_BG3, C_FG);
+        bag.setOnClickListener(v -> showBag());
+        statusRow.addView(bag);
+        status.addView(statusRow);
+        status.addView(sub("答对 " + store.right() + "    答错 " + store.wrong()
+                + "    特殊词 " + store.specialCount() + "    道具 " + store.itemCount()));
+        body.addView(status);
 
-        // 自上而下画。倒序？不 —— 从上往下画，玩家从上面往下走，
-        // 顶部是已走过的路，底部是还没去的，视线方向自然。
+        if (nextRow < map.rows()) {
+            LinearLayout choices = box();
+            choices.addView(title("选择下一站"));
+            List<GameData.Node> next = map.row(nextRow);
+            for (int c = 0; c < next.size(); c++) {
+                if (!reachable.contains(c)) continue;
+                GameData.Node node = next.get(c);
+                final int target = c;
+                choices.addView(routeOption(node.type, () -> enterNode(nextRow, target, node.type)));
+            }
+            body.addView(choices);
+        }
+
+        LinearLayout overview = box();
+        overview.addView(title("路线一览"));
+        overview.addView(sub("已走过的站点带有对勾，可前往的站点以彩色显示。"));
+        int firstFloor = store.floorNo() - row;
         for (int r = 0; r < map.rows(); r++) {
             List<GameData.Node> layer = map.row(r);
             LinearLayout line = new LinearLayout(getContext());
-            line.setOrientation(HORIZONTAL);
-            line.setGravity(Gravity.CENTER);
-            line.setPadding(0, dp(4), 0, dp(4));
-
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, dp(6), 0, 0);
+            line.addView(tv("第 " + (firstFloor + r) + " 层", 12, r == nextRow ? C_PURPLE : C_FG3),
+                    new LinearLayout.LayoutParams(dp(66), ViewGroup.LayoutParams.WRAP_CONTENT));
             for (int c = 0; c < layer.size(); c++) {
-                final GameData.Node n = layer.get(c);
-                final int myRow = r, myCol = c;
-
-                boolean isHere = (!forkPending && r == row && c == col);
-                // forkPending：当前层可点（选路）；否则只能点下一层的可达格
-                boolean canGo = forkPending
-                        ? (r == row)
-                        : (r == row + 1 && reachable.contains(c));
-                boolean passed = store.isVisited(r, c);
-
-                TextView chip = nodeChip(n.type, isHere, canGo, passed);
-                LinearLayout.LayoutParams lp =
-                        new LinearLayout.LayoutParams(dp(46), dp(46));
-                lp.leftMargin = dp(7);
-                lp.rightMargin = dp(7);
-                chip.setLayoutParams(lp);
-
-                if (canGo) {
-                    chip.setOnClickListener(v -> enterNode(myRow, myCol, n.type));
+                final GameData.Node node = layer.get(c);
+                final int target = c;
+                boolean available = r == nextRow && reachable.contains(c);
+                boolean visited = store.isVisited(r, c) && !available;
+                int tint = available ? nodeColor(node.type) : C_FG3;
+                String text = nodeName(node.type) + (visited ? " ✓" : "");
+                TextView chip = available ? StudyUI.button(getContext(), text, C_BG3, tint) : tv(text, 12, tint);
+                if (available) {
+                    chip.setTextSize(12);
+                    chip.setPadding(dp(4), dp(4), dp(4), dp(4));
+                    chip.setOnClickListener(v -> enterNode(nextRow, target, node.type));
+                } else {
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setPadding(dp(4), dp(8), dp(4), dp(8));
+                    chip.setBackground(round(C_BG, 9, C_LINE));
                 }
-                line.addView(chip);
+                LinearLayout.LayoutParams chipSize = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                chipSize.rightMargin = c < layer.size() - 1 ? dp(5) : 0;
+                line.addView(chip, chipSize);
             }
-            body.addView(line);
-
-            // 层与层之间的连线提示（简单竖线，视觉上把树枝串起来）
-            if (r < map.rows() - 1) {
-                View conn = new View(getContext());
-                conn.setBackgroundColor(C_LINE);
-                LinearLayout.LayoutParams cp =
-                        new LinearLayout.LayoutParams(dp(1), dp(10));
-                conn.setLayoutParams(cp);
-                LinearLayout wrap = new LinearLayout(getContext());
-                wrap.setGravity(Gravity.CENTER);
-                wrap.addView(conn);
-                body.addView(wrap);
-            }
+            overview.addView(line);
         }
+        body.addView(overview);
 
-        // 图例
-        LinearLayout legend = box();
-        legend.addView(sub("战=战斗  精=精英  店=商店  火=篝火  箱=宝箱"));
-        legend.addView(sub("精=精英（必掉特殊词/道具）"));
-        legend.addView(sub("亮色描边 = 下一步可去，暗色 = 已走过或去不了"));
-        body.addView(legend);
+        body.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
+                .setTitle("重新开始路线？")
+                .setMessage("这条路线的进度、金币与道具将清空。")
+                .setNegativeButton("继续当前路线", null)
+                .setPositiveButton("重新开始", (dialog, which) -> resetRoute())
+                .show()));
+    }
 
-        LinearLayout foot = box();
-        foot.addView(smallBtn("🎒 背包 / 我的特殊词与道具（看效果）", this::showBag));
-        foot.addView(smallBtn("重新生成地图（进度清零）", () -> {
-            store.resetRun();
-            store.clearBattleNode();   // 连同"打到一半"的记录一起清
-            clearFightNode();
-            if (battleView != null) { removeView(battleView); battleView = null; }
-            store.setMap("");
-            renderMap();
-        }));
-        body.addView(foot);
+    private void resetRoute() {
+        store.resetRun();
+        store.clearBattleNode();
+        clearFightNode();
+        store.setMap("");
+        renderMap();
+    }
+
+    private View routeOption(int type, Runnable action) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setBackground(StudyUI.touch(getContext(), C_BG3, 13, C_LINE));
+        row.setFocusable(true);
+        row.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        size.topMargin = dp(8);
+        row.setLayoutParams(size);
+
+        LinearLayout text = new LinearLayout(getContext());
+        text.setOrientation(VERTICAL);
+        text.addView(StudyUI.text(getContext(), nodeName(type), 16, nodeColor(type), true));
+        text.addView(tv(nodeDetail(type), 13, C_FG2));
+        row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(StudyUI.text(getContext(), "›", 22, nodeColor(type), true));
+        return row;
+    }
+
+    private String nodeName(int type) {
+        switch (type) {
+            case GameData.N_SHOP: return "商店";
+            case GameData.N_CAMP: return "篝火";
+            case GameData.N_CHEST: return "宝箱";
+            case GameData.N_ELITE: return "精英";
+            case GameData.N_EVENT: return "奇遇";
+            default: return "战斗";
+        }
+    }
+
+    private String nodeDetail(int type) {
+        switch (type) {
+            case GameData.N_SHOP: return "购买道具、特殊词或治疗";
+            case GameData.N_CAMP: return "休息并恢复生命";
+            case GameData.N_CHEST: return "寻找金币，小心宝箱怪";
+            case GameData.N_ELITE: return "取胜可获得特殊词或道具";
+            case GameData.N_EVENT: return "遇到随机事件并作出选择";
+            default: return "用词牌作答攻击，取胜获得金币";
+        }
+    }
+
+    private int nodeColor(int type) {
+        switch (type) {
+            case GameData.N_SHOP: return C_AMBER;
+            case GameData.N_CAMP: return C_ORANGE;
+            case GameData.N_CHEST: return C_TEAL;
+            case GameData.N_ELITE: return C_RED;
+            default: return C_PURPLE;
+        }
     }
 
     /**
@@ -485,45 +504,6 @@ public class GModeView extends LinearLayout {
         return sb.toString();
     }
 
-    /** 节点格子。 */
-    private TextView nodeChip(int type, boolean isHere, boolean canGo, boolean passed) {
-        String icon;
-        int color;
-        switch (type) {
-            case GameData.N_SHOP:  icon = "店"; color = C_AMBER; break;
-            case GameData.N_CAMP:  icon = "火"; color = C_ORANGE; break;
-            case GameData.N_CHEST: icon = "箱"; color = C_TEAL; break;
-            case GameData.N_ELITE: icon = "精"; color = C_RED; break;
-            default:               icon = "战"; color = C_FG2; break;
-        }
-
-        TextView t = tv(icon, 13, isHere || canGo ? 0xFFFFFFFF : C_FG3);
-        t.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(10));
-
-        if (isHere) {
-            // 当前位置：实心高亮
-            g.setColor(color);
-            g.setStroke(dp(2), 0xFFFFFFFF);
-        } else if (canGo) {
-            // 可去：描边发亮
-            g.setColor(C_BG3);
-            g.setStroke(dp(2), color);
-        } else if (passed) {
-            // 走过：压暗
-            g.setColor(0xFF191C22);
-            g.setStroke(dp(1), C_LINE);
-        } else {
-            // 还没到 / 去不了的未来节点
-            g.setColor(C_BG2);
-            g.setStroke(dp(1), C_LINE);
-        }
-        t.setBackground(g);
-        t.setAlpha(isHere || canGo || passed ? 1f : 0.45f);
-        return t;
-    }
-
     /**
      * 抽一张新地图。
      *
@@ -532,7 +512,9 @@ public class GModeView extends LinearLayout {
      * 状态，玩家一进来就在第 1 层挑路。
      */
     private void newMap() {
-        GameData.RouteMap m = GameData.makeMap(rnd);
+        // 走配置版：层数与节点权重由 cards.json 的 map 段决定，
+        // 不再用硬编码的 12~14 层（原来那份配置是死配置，见 GameData 注释）
+        GameData.RouteMap m = data.makeMapConfigured(rnd);
         store.setMap(mapToRaw(m));
         store.setVisitedClear();
         store.markVisited(0, 0);
@@ -571,6 +553,9 @@ public class GModeView extends LinearLayout {
             case GameData.N_CHEST:
                 openChest();
                 return;
+            case GameData.N_EVENT:
+                showEvent();
+                return;
             default: {
                 GameData.Enemy e = data.pickEnemy(type, store.floorIndex(), rnd);
                 if (e == null) { advanceAfterNode(); return; }
@@ -586,7 +571,11 @@ public class GModeView extends LinearLayout {
         body.removeAllViews();
         updateHead();
 
-        int maxHp = data.playerHp;
+        // 修饰包 P6（词汇塔报告缺陷 7）：血量上限必须与顶栏 updateHead
+        // 同一口径 —— 宝箱怪战败会把上限永久减半写进存档（curMaxHp），
+        // 原来这里固定用 cards.json 的 80，上限被砍到 40 的玩家看到的
+        // 还是「生命上限 80」，回复量也按 80 的 30% 虚算。
+        int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
         int heal = Math.max(10, Math.round(maxHp * 0.3f));
 
         LinearLayout card = box();
@@ -840,6 +829,48 @@ public class GModeView extends LinearLayout {
     }
 
     /**
+     * 未知事件（单薄改造 ③）。
+     *
+     * 三个选项里，**付不起的选项不隐藏，而是灰掉并显示差多少** ——
+     * 藏起来会让玩家以为这张图只有两个选择，也就失去了「钱在别处有用」的取舍感。
+     *
+     * 结算走 GEvents.apply()，所有数值改动都在那里兜底（不会把人扣死、
+     * 不会扣成负金币），这里只负责渲染和推进。
+     */
+    private void showEvent() {
+        body.removeAllViews();
+        updateHead();
+
+        GEvents.Event ev = data.events == null ? null : data.events.pick(rnd);
+        if (ev == null) {          // 事件表为空（cards.json 缺 events 段）→ 不卡住
+            flashThen("这里什么也没有", this::advanceAfterNode);
+            return;
+        }
+
+        LinearLayout card = box();
+        card.addView(title("？ " + ev.title));
+        card.addView(sub(ev.desc));
+        body.addView(card);
+
+        LinearLayout acts = box();
+        for (final GEvents.Option op : ev.options) {
+            boolean can = op.affordable(store);
+            if (can) {
+                acts.addView(bigBtn(op.text, C_PURPLE, () -> {
+                    String got = data.events.apply(op, store, data, rnd);
+                    flashThen("？ " + ev.title + "\n" + got, this::advanceAfterNode);
+                }));
+            } else {
+                // 付不起：灰底 + 明说差多少
+                int lack = op.value - store.gold();
+                acts.addView(bigBtn(op.text + "（还差 " + lack + " 金币）",
+                        C_BG3, () -> { }));
+            }
+        }
+        body.addView(acts);
+    }
+
+    /**
      * 宝箱怪战。
      *
      * 奖励用「这场战斗该给的金币」而不是开箱的 gold —— 打了一场怪，
@@ -925,6 +956,7 @@ public class GModeView extends LinearLayout {
         battleView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         addView(battleView);
+        updateHead();
         battleView.start(e);
     }
 
@@ -971,7 +1003,7 @@ public class GModeView extends LinearLayout {
         if (nextRow >= map.rows()) {
             // 走到底了：进新一层，整张地图重抽
             store.setLayer(store.layer() + 1);
-            GameData.RouteMap nm = GameData.makeMap(rnd);
+            GameData.RouteMap nm = data.makeMapConfigured(rnd);
             store.setMap(mapToRaw(nm));
             store.setVisitedClear();
             store.markVisited(0, 0);
@@ -1005,7 +1037,7 @@ public class GModeView extends LinearLayout {
     private LinearLayout box() {
         LinearLayout b = new LinearLayout(getContext());
         b.setOrientation(VERTICAL);
-        b.setBackground(round(C_BG2, 14, C_LINE));
+        b.setBackground(round(C_BG2, 18, C_LINE));
         b.setPadding(dp(14), dp(13), dp(14), dp(13));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1015,56 +1047,38 @@ public class GModeView extends LinearLayout {
     }
 
     private TextView title(String s) {
-        TextView t = tv(s, 15.5f, C_FG);
+        TextView t = tv(s, 19, C_FG);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
 
     private TextView sub(String s) {
-        TextView t = tv(s, 12, C_FG3);
+        TextView t = tv(s, 13, C_FG2);
+        t.setLineSpacing(dp(3), 1f);
         t.setPadding(0, dp(4), 0, 0);
         return t;
     }
 
     private TextView bigBtn(String s, int color, Runnable r) {
-        TextView t = tv(s, 15, 0xFFFFFFFF);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(12), 0, dp(12));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(11));
-        g.setColor(color);
-        t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> r.run());
-        return t;
+        return button(s, color, color == C_BG3 ? C_FG : C_BG, r);
     }
 
     private TextView smallBtn(String s, Runnable r) {
-        TextView t = tv(s, 12.5f, C_FG2);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(10), 0, dp(10));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(9));
-        g.setColor(C_BG3);
-        t.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        return button(s, C_BG3, C_FG, r);
+    }
+
+    private TextView button(String label, int fill, int text, Runnable action) {
+        TextView button = StudyUI.button(getContext(), label, fill, text);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(v -> r.run());
-        return t;
+        size.topMargin = dp(8);
+        button.setLayoutParams(size);
+        button.setOnClickListener(v -> action.run());
+        return button;
     }
 
     private GradientDrawable round(int fill, float radius, int stroke) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(radius);
-        if (stroke != 0) g.setStroke(dp(1), stroke);
-        return g;
+        return StudyUI.round(getContext(), fill, radius, stroke);
     }
 
     private TextView tv(String s, float size, int color) {
