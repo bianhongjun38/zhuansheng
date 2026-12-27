@@ -608,7 +608,7 @@ public class MainActivity extends Activity {
         LinearLayout folio=column();folio.setPadding(dp(17),dp(14),dp(17),dp(14));
         folio.setBackground(roundRect(ink,dp(19),0));marginBottom(folio,12);
         LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView day=StudyUI.eyebrow(this,"计划第 "+(idx+1)+" 天",dim);
+        TextView day=text("计划第 "+(idx+1)+" 天",11.5f,dim,true);day.setLetterSpacing(.10f);
         weighted(top,day);
         TextView state=StudyUI.text(this,confirmed?"已确认":Store.todayIso().equals(d.date)?"今日":"计划日",11.5f,paper,true);
         state.setPadding(dp(10),dp(4),dp(10),dp(4));

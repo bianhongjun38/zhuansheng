@@ -726,6 +726,69 @@ class Smoke(ui.Smoke):
         self.tap_node(self.exact(root,"战报","打开战报"),"actual combat log")
         return self.tree()
 
+
+    def assert_deck_geometry(self, root, stage):
+        density_raw=self.adb("shell","wm","density")
+        densities=re.findall(r"(?:Physical|Override) density:\s*(\d+)",density_raw)
+        check(bool(densities),"Hosted layout density missing")
+        density=int(densities[-1])
+        def rect(n,name):
+            check(n is not None,"Combat layout missing: "+name)
+            l,t,r,b=ui.bounds(n)
+            check(0<=l<r<=self.width and 0<=t<b<=self.height,
+                  "Combat layout outside visible viewport: "+name)
+            return (l,t,r,b)
+        log=self.enabled(root,"战报")
+        energy=self.best(root,lambda v:v.startswith("能量") and PAIR.search(v) is not None)
+        hand=self.best(root,lambda v:re.fullmatch(r"手牌\s*\d+\s*张",v) is not None)
+        lr,er,hr=rect(log,"report button"),rect(energy,"energy HUD"),rect(hand,"hand count")
+        check((lr[3]-lr[1])*160/density>=47.5,
+              "Visible combat report button clipped below 48dp")
+        check(lr[3]<=min(er[1],hr[1])+2,
+              "Report row overlaps real energy/hand HUD")
+        # Find actual accessible status TextView to the left of the report
+        # button. The row is allowed two lines; full log carries exact trace.
+        candidates=[]
+        for n in self.nodes(root):
+            if not n.get("text","").strip():continue
+            l,t,r,b=ui.bounds(n)
+            if l<r<=lr[0]+2 and t>=lr[1]-round(10*density/160) and b<=lr[3]+2 and b>lr[1] and t<lr[3]:
+                candidates.append(n)
+        check(bool(candidates),"No visible combat status text in separate report row")
+        note=max(candidates,key=ui.area); nr=rect(note,"report status")
+        check(nr[3]<=min(er[1],hr[1])+2 and nr[2]<=lr[0]+2,
+              "Combat status overlaps button or meter")
+        actor_rows=[]
+        for label in ("我方目标","敌方目标"):
+            actor=self.best(root,lambda v:v.startswith(label) and "生命" in v and "护甲" in v)
+            ar=rect(actor,label)
+            check(ar[3]<=lr[1]+2 and (ar[3]-ar[1])*160/density>=66
+                  and (ar[2]-ar[0])*160/density>=85,"Actor truncated by combat status row")
+            desc=next(v for v in ui.labels(actor) if v.startswith(label))
+            check(re.search(r"生命\s*\d+\s*/\s*\d+",desc) is not None,"Actual actor HP omitted")
+            name="校准者" if label=="我方目标" else desc.split("，",1)[0].removeprefix("敌方目标").strip()
+            check(bool(name),"Actual enemy name omitted")
+            # Some Android accessibility trees group the actor's text into
+            # its content description. Record which separate visible child
+            # labels were exposed; raw screenshot remains visual evidence.
+            def within(n):
+                a=ui.bounds(n)
+                return a[0]>=ar[0] and a[1]>=ar[1] and a[2]<=ar[2] and a[3]<=ar[3]
+            name_node=next((n for n in self.find_all(root,lambda v:v==name) if within(n)),None)
+            hp_node=next((n for n in self.find_all(root,lambda v:re.fullmatch(r"生命\s*\d+\s*/\s*\d+",v) is not None) if within(n)),None)
+            actor_rows.append({"target":label,"bounds":list(ar),
+                  "name_child_visible":name_node is not None,"hp_child_visible":hp_node is not None})
+        state=self.deck_state(root)
+        cards={c["id"]:c for c in self.card_entries(root)}
+        if state["hand"]<=5:
+            check(len(cards)==state["hand"],"Five-or-fewer physical hand cards not all visible")
+        for c in cards.values():rect(c["node"],"physical hand card")
+        self.step("actual combat report stays visible above energy and hand",
+                  layout_stage=stage,density_dpi=density,report_bounds=list(lr),
+                  status_bounds=list(nr),energy_bounds=list(er),hand_bounds=list(hr),
+                  actor_bounds=actor_rows,visible_physical_cards=len(cards),hand=state["hand"])
+
+
     def deck(self):
         root=self.launch_home()
         self.tap_exact(root,"词汇塔")
@@ -752,6 +815,7 @@ class Smoke(ui.Smoke):
         check(initial["hand"]==5 and initial["draw"]==5 and initial["energy"]==3
               and initial["discard"]==0 and initial["exhaust"]==0 and initial["power"]==0,
               "new battle must deal five cards out of ten and three energy")
+        self.assert_deck_geometry(root,"opening")
         self.capture("opening-physical-deck")
         self.step("real starter deck dealt", **initial)
 
@@ -762,6 +826,7 @@ class Smoke(ui.Smoke):
         before=self.deck_state(root)
         root=self.select(root,card)
         check(self.deck_state(root)==before,"preview must not spend energy or transfer cards")
+        self.assert_deck_geometry(root,"selected-preview")
         self.capture("card-preview")
         root=self.cancel(root)
         check(self.deck_state(root)==before,"cancel changed battle state")
@@ -789,6 +854,7 @@ class Smoke(ui.Smoke):
         self.partition(after)
         check(after["hand"]==before["hand"]-1 and after["discard"]==before["discard"]+1
               and after["turn"]==before["turn"],"direct drag card not transferred to discard")
+        self.assert_deck_geometry(root,"after-direct-attack")
         self.capture("direct-attack")
         self.step("drag direct attack: no question, real HP, energy and pile mutation",
                   card_id=card["id"],damage=before["enemy_hp"]-after["enemy_hp"])
@@ -856,6 +922,7 @@ class Smoke(ui.Smoke):
                 break
         check(saw_block and rapid_done and saw_focus and saw_shuffle,
               "Did not exercise block, rapid duplicate, exhausted draw, and real reshuffle")
+        self.assert_deck_geometry(root,"redrawn-hand")
         self.capture("redrawn-hand")
         # Verify the played instance remains exactly in a reachable real zone
         # after redraw, never just a dynamically fabricated word count.
@@ -1278,6 +1345,97 @@ class Smoke(ui.Smoke):
     atlas_scroll=AtlasDriver.atlas_scroll
     atlas_visible_pill=AtlasDriver.atlas_visible_pill
 
+
+    def atlas_onboarding_pill(self):
+        # Match the actual observed full-width warm-white CTA, not a fixed
+        # coordinate. The current exact guest screenshots measured a single
+        # horizontal cream run; the word "出发" and arrow are dark on it.
+        im=self.atlas_pixels()
+        from PIL import ImageOps
+        w,h=im.size
+        xs=tuple(round(w*x) for x in (.18,.25,.325,.675,.75,.82))
+        def warm(rgb):
+            r,g,b=rgb
+            return r>205 and g>190 and b>160 and abs(r-g)<35 and r>=g>=b
+        runs=[];start=None
+        for y in range(round(h*.50),round(h*.94)):
+            on=all(warm(im.getpixel((x,y))) for x in xs)
+            if on and start is None:start=y
+            if not on and start is not None:
+                if h*.035<=y-start<=h*.12:runs.append((start,y))
+                start=None
+        if len(runs)!=1:return None
+        t,b=runs[0]
+        # Isolate the actual dark character group on the CTA (exclude arrow).
+        x1,x2=round(w*.375),round(w*.54)
+        y1,y2=t+round((b-t)*.13),b-round((b-t)*.13)
+        dark=sum(max(im.getpixel((x,y)))<105 for x in range(x1,x2,3) for y in range(y1,y2,3))
+        if dark<12:return None
+        crop=ImageOps.autocontrast(im.crop((x1,y1,x2,y2)).convert("L"),cutoff=0)
+        buff=io.BytesIO();crop.save(buff,format="PNG")
+        env=dict(os.environ,OMP_THREAD_LIMIT="1",OMP_NUM_THREADS="1")
+        for psm in (7,8,13):
+            begin=time.monotonic()
+            try:
+                proc=subprocess.run(["tesseract","stdin","stdout","-l","chi_sim+eng",
+                                     "--psm",str(psm)],input=buff.getvalue(),capture_output=True,
+                                    timeout=18,check=False,env=env)
+            except (OSError,subprocess.TimeoutExpired):continue
+            self.result.setdefault("atlas_ocr_calls",[]).append({
+                "stage":"onboarding_cta","seconds":round(time.monotonic()-begin,2),
+                "psm":psm,"input_px":[x2-x1,y2-y1]})
+            label=self.atlas_normal(proc.stdout.decode("utf-8",errors="replace"))
+            if proc.returncode==0 and "出发" in label:
+                return ("出发",(x1,y1,x2,y2),False),"screenshot_cta_ocr"
+        # Geometry is only a safe interaction candidate on an independently
+        # recognized current onboarding screen; NEVER proof of completion.
+        # We require actual post-click catalog controls/count and indexed words.
+        return ("出发 candidate",(x1,y1,x2,y2),False),"screenshot_cta_geometry"
+
+    def complete_atlas_onboarding(self,rows,onboarding,catalog):
+        # Do not scroll away from the already visible CTA. Only try a bounded
+        # scroll if neither the real semantic button nor actual pill is visible.
+        for attempt in range(2):
+            if catalog(rows):return rows
+            check(onboarding(rows),"Current Atlas onboarding context not verified")
+            self.atlas_stage="onboarding"
+            candidate=None
+            method=None
+            for scroll_try in range(3):
+                start=self.atlas_find(rows,"出发")
+                if start is not None and (start[2] or start[1][1]>=self.height*.55):
+                    candidate=start;method=self.atlas_method;break
+                actual=self.atlas_onboarding_pill()
+                if actual is not None:
+                    candidate,method=actual;break
+                if scroll_try<2:
+                    self.atlas_scroll();rows=self.atlas_frame(force_ocr=True)
+            check(candidate is not None,"Missing actual onboarding CTA")
+            self.offline("before-atlas-onboarding-cta")
+            self.atlas_tap(candidate,"complete actual local onboarding")
+            time.sleep(1.2)
+            self.atlas_stage="catalog"
+            try:
+                rows=self.atlas_wait(lambda r:catalog(r) or
+                       (not onboarding(r) and self.atlas_find(r,"图鉴") is not None),
+                       "actual catalog transition from onboarding",seconds=30)
+                if not catalog(rows):
+                    self.atlas_tap(self.atlas_find(rows,"图鉴"),"actual catalog navigation")
+                    rows=self.atlas_wait(catalog,"catalog after explicit tab")
+                check(catalog(rows),"Onboarding tap did not display actual catalog")
+                self.step("actual local Atlas onboarding yields populated catalog",cta_method=method)
+                return rows
+            except ui.AssertionFailure:
+                # A second attempt is permitted only if the current actual
+                # pixels still identify onboarding, never after an unknown screen.
+                rows=self.atlas_frame(force_ocr=True)
+                if catalog(rows):
+                    self.step("actual local Atlas onboarding yields populated catalog",cta_method=method)
+                    return rows
+                if not onboarding(rows) or attempt==1:raise
+        raise ui.AssertionFailure("Atlas onboarding did not transition to catalog")
+
+
     def native_atlas(self):
         self.launch_home(restart=True)
         root=self.nav("雅思")
@@ -1304,14 +1462,7 @@ class Smoke(ui.Smoke):
                 self.atlas_tap(self.atlas_find(rows,"跳过"),"skip first visual introduction")
                 rows=self.atlas_wait(lambda r:onboarding(r) or catalog(r),"offline Atlas onboarding")
             if onboarding(rows):
-                self.atlas_stage="onboarding"
-                start=self.atlas_find(rows,"出发")
-                for _ in range(4):
-                    if start is not None:break
-                    self.atlas_scroll()
-                    rows=self.atlas_frame()
-                    start=self.atlas_find(rows,"出发")
-                self.atlas_tap(start,"complete actual local onboarding")
+                rows=self.complete_atlas_onboarding(rows,onboarding,catalog)
             self.atlas_stage="catalog"
             rows=self.atlas_wait(catalog,"actual 7298-result searchable catalog")
             self.capture("atlas-actual-catalog")
@@ -1338,18 +1489,7 @@ class Smoke(ui.Smoke):
             raise
         except (ui.Infrastructure,ui.AssertionFailure) as e:
             self.result["unverified"].append({"test":"Atlas catalog visual recognition","reason":str(e)})
-            # Last-resort screenshots are not a passing content proof. The
-            # same fixed-size guest rendering was independently reviewed in
-            # the official upgrade lane. Use only the measured cream CTA if
-            # automation stops before onboarding completion.
-            if self.atlas_stage in ("entry","onboarding"):
-                try:
-                    for _ in range(2):
-                        self.atlas_scroll()
-                        point=self.atlas_visible_pill()
-                        if point:
-                            self.touch("tap",*point);time.sleep(1.5);self.atlas_stage="catalog";break
-                except (ui.Infrastructure,ui.AssertionFailure):pass
+            # Raw review only; no unverified fallback tap is a passing transition.
             if self.seq<self.image_cap-1:self.capture("atlas-visual-review")
             if self.atlas_stage=="catalog" and self.seq<self.image_cap-1:
                 self.atlas_scroll();self.capture("atlas-visual-review-words")

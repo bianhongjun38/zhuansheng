@@ -970,24 +970,35 @@ public class Update {
                 13, StudyUI.MUTED, false);
         addUpdateRow(card, reminder, 10);
 
-        Dialog update = updateDialog(card);
+        LinearLayout actions = new LinearLayout(act);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        actions.setPadding(StudyUI.dp(act,15),StudyUI.dp(act,5),StudyUI.dp(act,15),StudyUI.dp(act,14));
+        Dialog update = updateDialog(card, actions);
         TextView install = StudyUI.primary(act, "立即更新");
         install.setOnClickListener(v -> {
             if (!v.isAttachedToWindow() || !v.isEnabled()) return;
             v.setEnabled(false); update.dismiss();
             download(urls, expectSize);
         });
-        addUpdateRow(card, install, 16);
+        addUpdateRow(actions, install, 7);
         TextView later = StudyUI.button(act, "以后再说", StudyUI.RAISED, StudyUI.TEXT);
         later.setOnClickListener(v -> update.dismiss());
-        addUpdateRow(card, later, 8);
         TextView ignore = StudyUI.button(act, "忽略此版本", StudyUI.SURFACE, StudyUI.MUTED);
         ignore.setOnClickListener(v -> {
             skip(ver);
             update.dismiss();
             toastOnUi("已忽略 v" + ver + "，可在设置中恢复更新提示");
         });
-        addUpdateRow(card, ignore, 4);
+        boolean stack = act.getResources().getConfiguration().fontScale > 1.2f;
+        LinearLayout secondary = new LinearLayout(act);
+        secondary.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(
+                stack ? ViewGroup.LayoutParams.MATCH_PARENT : 0, ViewGroup.LayoutParams.WRAP_CONTENT, stack ? 0f : 1f);
+        LinearLayout.LayoutParams ignoreLp = new LinearLayout.LayoutParams(
+                stack ? ViewGroup.LayoutParams.MATCH_PARENT : 0, ViewGroup.LayoutParams.WRAP_CONTENT, stack ? 0f : 1f);
+        if (stack) ignoreLp.topMargin = StudyUI.dp(act,6); else ignoreLp.leftMargin = StudyUI.dp(act,8);
+        secondary.addView(later,laterLp); secondary.addView(ignore,ignoreLp);
+        addUpdateRow(actions,secondary,7);
         showUpdateDialog(update);
     }
 
@@ -1010,7 +1021,47 @@ public class Update {
     }
 
     private Dialog updateDialog(LinearLayout card) {
-        return new AtlasDialog.Builder(act).setAccent(StudyUI.TEAL).setBare(true).setView(card).create();
+        return updateDialog(card, null);
+    }
+
+    /** Long release notes scroll independently; install/later/ignore remain fixed and
+     * available even on compact windows. The progress-only dialog uses the same paper host. */
+    private Dialog updateDialog(LinearLayout card, LinearLayout actions) {
+        final boolean hasActions = actions != null;
+        final boolean stack = act.getResources().getConfiguration().fontScale > 1.2f;
+        LinearLayout panel = new LinearLayout(act);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(StudyUI.round(act,StudyUI.SURFACE,26,StudyUI.LINE));
+        ScrollView scroll = new ScrollView(act) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int screen = getResources().getDisplayMetrics().heightPixels;
+                android.graphics.Rect visible = new android.graphics.Rect();
+                getWindowVisibleDisplayFrame(visible);
+                if (visible.height() > StudyUI.dp(act,150) && visible.height() < screen)
+                    screen = visible.height();
+                float fraction = hasActions ? (stack ? .40f : .57f) : .72f;
+                int max = Math.max(StudyUI.dp(act,88),Math.round(screen * fraction));
+                if (View.MeasureSpec.getMode(heightMeasureSpec) != View.MeasureSpec.UNSPECIFIED)
+                    max = Math.min(max,View.MeasureSpec.getSize(heightMeasureSpec));
+                super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(Math.max(1,max),View.MeasureSpec.AT_MOST));
+            }
+        };
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.addView(card,new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        panel.addView(scroll,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (actions != null) {
+            View line = new View(act); line.setBackgroundColor(StudyUI.LINE);
+            LinearLayout.LayoutParams rule = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,StudyUI.dp(act,1));
+            rule.setMargins(StudyUI.dp(act,15),0,StudyUI.dp(act,15),0);
+            panel.addView(line,rule);
+            panel.addView(actions,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return new AtlasDialog.Builder(act).setAccent(StudyUI.TEAL).setBare(true).setView(panel).create();
     }
 
     private void showUpdateDialog(Dialog dialog) {

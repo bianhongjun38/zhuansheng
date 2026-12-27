@@ -49,7 +49,7 @@ public final class DeckBattleView extends LinearLayout {
     private FrameLayout table, motion;
     private ArrowLayer arrow;
     private LinearLayout enemyTarget, playerTarget, controls, terminal;
-    private LinearLayout handArea;
+    private LinearLayout handArea,battlefield;
     private TextView enemyName, enemyHp, enemyArmor, enemyIntent, playerHp, playerArmor,
             strengthLabel, energyLabel, turnLabel, feedback, handLabel, drawButton,
             discardButton, exhaustButton, powerButton, selectInfo, playButton, cancelButton, endButton, logButton;
@@ -93,17 +93,20 @@ public final class DeckBattleView extends LinearLayout {
         arenaScroll.setFillViewport(false);
         arenaScroll.setVerticalScrollBarEnabled(false);
         shell.addView(arenaScroll,new LayoutParams(-1,0,1f));
-        LinearLayout battlefield=column();
+        battlefield=column();
         arenaScroll.addView(battlefield,new ScrollView.LayoutParams(-1,-2));
 
-        LinearLayout header = row();
-        LinearLayout identity=column();
-        TextView eyebrow=StudyUI.eyebrow(c,"TOWER / 战术牌局",StudyUI.PEACH);
-        identity.addView(eyebrow);
-        TextView title=label("交锋",23,StudyUI.TEXT,true);
+        // The fixed navigation already names the tower and floor. Keep this
+        // editorial game heading on one row to reserve space for both actors.
+        LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout identity=row();identity.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=label("交锋",20,StudyUI.TEXT,true);
         title.setTypeface(Typeface.create("serif",Typeface.BOLD));
         title.setContentDescription("词汇塔 · 战斗");
         identity.addView(title);
+        TextView eyebrow=StudyUI.eyebrow(c,"/ 战术牌局",StudyUI.PEACH);
+        eyebrow.setPadding(dp(7),0,0,0);
+        identity.addView(eyebrow);
         header.addView(identity,new LayoutParams(0,-2,1f));
         turnLabel=StudyUI.pill(c,"",StudyUI.PEACH);
         header.addView(turnLabel);
@@ -115,7 +118,7 @@ public final class DeckBattleView extends LinearLayout {
         scene.addView(new ArenaPaint(c),new FrameLayout.LayoutParams(-1,-1));
         LinearLayout actors = row();
         actors.setGravity(Gravity.CENTER_VERTICAL);
-        actors.setPadding(dp(7),dp(12),dp(7),dp(10));
+        actors.setPadding(dp(7),dp(6),dp(7),dp(6));
         scene.addView(actors,new FrameLayout.LayoutParams(-1,-2));
 
         playerTarget = actorTarget("我方",StudyUI.TEAL);
@@ -127,19 +130,21 @@ public final class DeckBattleView extends LinearLayout {
         heroSprite=new GSprite(c);
         heroSprite.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         heroSprite.load("hero");
-        final int spriteHeight=getResources().getDisplayMetrics().heightPixels<dp(660)?dp(81):dp(99);
+        final int spriteHeight=dp(76);
         playerTarget.addView(heroSprite,new LayoutParams(-1,spriteHeight));
         playerHp=StudyUI.numeral(c,"",14,StudyUI.NIGHT_TEXT);
         playerHp.setGravity(Gravity.CENTER);
         playerTarget.addView(playerHp);
         playerBar=bar(StudyUI.SAGE_LIGHT);
         playerTarget.addView(playerBar,new LayoutParams(-1,dp(5)));
+        LinearLayout playerStats=row();playerStats.setGravity(Gravity.CENTER_VERTICAL);
         playerArmor=label("",11.5f,StudyUI.SAGE_LIGHT,true);
         playerArmor.setGravity(Gravity.CENTER);
-        playerTarget.addView(playerArmor);
+        playerStats.addView(playerArmor,new LayoutParams(0,-2,1f));
         strengthLabel=label("",10.5f,StudyUI.NIGHT_MUTED,false);
         strengthLabel.setGravity(Gravity.CENTER);
-        playerTarget.addView(strengthLabel);
+        playerStats.addView(strengthLabel,new LayoutParams(0,-2,1f));
+        playerTarget.addView(playerStats,new LayoutParams(-1,-2));
         LayoutParams left=new LayoutParams(0,-2,1f);
         left.rightMargin=dp(7);
         actors.addView(playerTarget,left);
@@ -158,12 +163,14 @@ public final class DeckBattleView extends LinearLayout {
         enemyTarget.addView(enemyHp);
         enemyBar=bar(StudyUI.GOLD);
         enemyTarget.addView(enemyBar,new LayoutParams(-1,dp(5)));
+        LinearLayout enemyStats=row();enemyStats.setGravity(Gravity.CENTER_VERTICAL);
         enemyArmor=label("",11.5f,StudyUI.SAGE_LIGHT,true);
         enemyArmor.setGravity(Gravity.CENTER);
-        enemyTarget.addView(enemyArmor);
+        enemyStats.addView(enemyArmor,new LayoutParams(0,-2,.8f));
         enemyIntent=label("",11,StudyUI.GOLD,true);
         enemyIntent.setGravity(Gravity.CENTER);
-        enemyTarget.addView(enemyIntent);
+        enemyStats.addView(enemyIntent,new LayoutParams(0,-2,1.2f));
+        enemyTarget.addView(enemyStats,new LayoutParams(-1,-2));
         actors.addView(enemyTarget,new LayoutParams(0,-2,1f));
         LayoutParams sceneLp=new LayoutParams(-1,-2);
         sceneLp.topMargin=dp(6);
@@ -171,16 +178,21 @@ public final class DeckBattleView extends LinearLayout {
         DeckBattle b=session.battle();
         if(b.enemy!=null) sprite.load(b.enemy.sprite);
 
+        // Status/log is a separate fixed row after the weighted scrolling
+        // arena. It must never be cut off by the fixed hand/energy controls.
         LinearLayout report=row();
         report.setGravity(Gravity.CENTER_VERTICAL);
-        feedback=label(lastLine,12.5f,StudyUI.SECONDARY,false);
+        report.setPadding(0,dp(3),0,dp(2));
+        feedback=label(lastLine,12f,StudyUI.SECONDARY,false);
         feedback.setLineSpacing(dp(1),1f);
-        feedback.setPadding(dp(2),dp(5),dp(4),dp(5));
+        feedback.setMaxLines(2);
+        feedback.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        feedback.setPadding(dp(2),dp(3),dp(5),dp(3));
         feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         report.addView(feedback,new LayoutParams(0,-2,1f));
         logButton=button("战报",StudyUI.RAISED,StudyUI.TEXT,this::showLog);
         report.addView(logButton,new LayoutParams(-2,-2));
-        battlefield.addView(report,new LayoutParams(-1,-2));
+        shell.addView(report,new LayoutParams(-1,-2));
 
         // Card table controls remain visible while the arena scrolls. Real pile
         // numbers are always bound to the engine, never artwork placeholders.
@@ -240,6 +252,26 @@ public final class DeckBattleView extends LinearLayout {
         arrow=new ArrowLayer(c);
         arrow.setElevation(dp(25));
         motion.addView(arrow,new FrameLayout.LayoutParams(-1,-1));
+
+        // Fit only the art (never health or target labels) to real spare
+        // height after fixed report and hand have been measured. Retain
+        // normal vertical scrolling for extreme screen/font combinations.
+        arenaScroll.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,oright,ob)->v.post(this::fitArenaArt));
+        battlefield.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,oright,ob)->v.post(this::fitArenaArt));
+    }
+
+    private void fitArenaArt(){
+        if(detached||locked||session.battle().over()||!handArea.isShown())return;
+        int viewport=arenaScroll.getHeight(), content=battlefield.getMeasuredHeight();
+        int art=Math.max(heroSprite.getMeasuredHeight(),sprite.getMeasuredHeight());
+        if(viewport<=0||content<=0||art<=0)return;
+        int chrome=Math.max(0,content-art);
+        int target=Math.max(dp(40),Math.min(dp(86),viewport-chrome-dp(2)));
+        if(Math.abs(heroSprite.getLayoutParams().height-target)>dp(1)){
+            heroSprite.getLayoutParams().height=target;
+            sprite.getLayoutParams().height=target;
+            heroSprite.requestLayout();sprite.requestLayout();
+        }
     }
 
     private LinearLayout actorTarget(String desc,int accent) {
@@ -301,6 +333,7 @@ public final class DeckBattleView extends LinearLayout {
         handArea.setVisibility(terminalNow?GONE:VISIBLE);
         terminal.setVisibility(terminalNow?VISIBLE:GONE);
         if(terminalNow)renderTerminal();
+        else if(!locked)arenaScroll.post(this::fitArenaArt);
     }
 
     private void renderHud(DeckBattle b) {

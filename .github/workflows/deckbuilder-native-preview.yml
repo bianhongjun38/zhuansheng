@@ -334,7 +334,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$GITHUB_REF" = refs/heads/redesign/atlas-native
-          case "$LANE" in deck|native) ;; *) exit 2 ;; esac
+          case "$LANE" in deck|native|modal) ;; *) exit 2 ;; esac
           out="$RUNNER_TEMP/atlas-native-ui-evidence"
           mkdir -p "$out"
           sdk="$ANDROID_SDK_ROOT"

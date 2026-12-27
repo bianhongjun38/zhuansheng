@@ -591,11 +591,7 @@ class ModalSmoke(native.Smoke):
             self.atlas_tap(self.atlas_find(rows,"跳过"),"skip visual greeting")
             rows=self.atlas_wait(lambda r:onboarding(r) or catalog(r),"local Atlas setup")
         if onboarding(rows):
-            self.atlas_stage="onboarding"
-            for _ in range(4):
-                if self.atlas_find(rows,"出发") is not None:break
-                self.atlas_scroll();rows=self.atlas_frame()
-            self.atlas_tap(self.atlas_find(rows,"出发"),"real local Atlas setup")
+            rows=self.complete_atlas_onboarding(rows,onboarding,catalog)
         self.atlas_stage="catalog"
         rows=self.atlas_wait(catalog,"actual full original 7298-word catalog")
         # 原版内容入口与真实本地词库证明单列，未证明插画音频。
@@ -636,7 +632,10 @@ class ModalSmoke(native.Smoke):
         self.date("large-font-date",change=False)
         self.backup_modal(large=True)
         root=self.start_game(reset=True)
-        self.end_modal(root,"large-font-end-turn",affirm=False)
+        self.assert_deck_geometry(root,"large-font-opening")
+        self.capture("large-font-combat-opening")
+        root=self.end_modal(root,"large-font-end-turn",affirm=False)
+        self.assert_deck_geometry(root,"large-font-end-turn-cancelled")
         self.step("narrow portrait and large text modal actions remain reachable")
 
     def one_case(self,name,fn):
