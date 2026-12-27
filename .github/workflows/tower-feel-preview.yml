@@ -264,6 +264,22 @@ jobs:
           yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
           set -o pipefail
           "$manager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
+          # Ubuntu 24.04 hosted runners may omit PulseAudio's shared library.
+          # The emulator's QEMU binary requires libpulse.so.0 at load time even
+          # with -noaudio. Install only the diagnosed public runner dependency.
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends libpulse0
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          missing="$(ldd "$qemu" | awk '/=> not found/{print $1}' || true)"
+          if [ -n "$missing" ]; then
+            printf 'Direct QEMU loader unresolved names (launcher can supply bundled libraries):\n%s\n' "$missing" | head -n 20
+          fi
+          if grep -Fxq 'libpulse.so.0' <<< "$missing"; then
+            echo "::error::QEMU still cannot find the diagnosed PulseAudio client library"
+            exit 2
+          fi
+          "$sdk/emulator/emulator" -version
           "$sdk/emulator/emulator" -accel-check
           "$sdk/platform-tools/adb" version
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
