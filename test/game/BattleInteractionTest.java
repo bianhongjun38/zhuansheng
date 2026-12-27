@@ -30,6 +30,7 @@ public final class BattleInteractionTest {
         selectedCardQuestions();
         savedProgressContract();
         settlementContract();
+        eliteDropContract();
         System.out.println("Battle interaction regression: " + pass + " passed, " + fail + " failed");
         System.out.println("STAT " + pass + " " + fail);
         System.exit(fail == 0 ? 0 : 1);
@@ -614,4 +615,139 @@ public final class BattleInteractionTest {
               "legacy marker upgraded once and remains resumable");
         g.storeRef = null;
     }
+    /**
+     * Real asset pools -> durable settlement, rather than only injecting dummy
+     * reward IDs. This tests the model/store boundary of the elite rule. The
+     * native View's win/elite gate and fallback calculation are separately
+     * pinned in BoardViewAudit; no Android rendering is executed here.
+     */
+    private static void eliteDropContract() {
+        GameData.Enemy enemy = g.enemyById("colossus");
+        check(enemy != null && enemy.tier.startsWith("elite"), "real elite fixture");
+        if (enemy == null || !enemy.tier.startsWith("elite")) return;
+
+        java.util.Set<String> specialIds = new java.util.HashSet<>();
+        java.util.Set<String> itemIds = new java.util.HashSet<>();
+        for (GameData.Special sp : g.specials)
+            if (sp != null && sp.id != null && !sp.id.isEmpty()) specialIds.add(sp.id);
+        for (GameData.Item it : g.items)
+            if (it != null && it.id != null && !it.id.isEmpty()) itemIds.add(it.id);
+        check(!specialIds.isEmpty() && !itemIds.isEmpty(), "real elite pools contain both reward types");
+        if (specialIds.isEmpty() || itemIds.isEmpty()) return;
+
+        Random rnd = new Random(8041);
+        GStore s = cleanStore();
+        for (String id : specialIds) s.addSpecial(id);
+        Object drop = g.rollEliteDrop(s, rnd);
+        check(drop instanceof GameData.Item
+                && itemIds.contains(((GameData.Item) drop).id)
+                && !s.hasItem(((GameData.Item) drop).id),
+              "elite rolls an unowned item when all specials already owned");
+        s = cleanStore();
+        for (String id : itemIds) s.addItem(id);
+        drop = g.rollEliteDrop(s, rnd);
+        check(drop instanceof GameData.Special
+                && specialIds.contains(((GameData.Special) drop).id)
+                && !s.hasSpecial(((GameData.Special) drop).id),
+              "elite rolls an unowned special when all items already owned");
+
+        g.storeRef = null;
+        GBattle elite = new GBattle(g, enemy, new Random(83), null);
+        int baseGold = elite.goldReward();
+        check(baseGold == g.eliteGold, "real elite fight base gold");
+        s = cleanStore();
+        s.setMap("4|4");
+        int total = specialIds.size() + itemIds.size();
+        int awarded = 0;
+        for (int i = 0; i < total; i++) {
+            int row = s.curRow(), spBefore = s.specialCount(), itBefore = s.itemCount();
+            boolean began = s.beginBattle(row, 0, enemy.id, -1);
+            check(began, "elite encounter created, pool draw " + i);
+            if (!began) return;
+            String rev = s.battleId();
+            drop = g.rollEliteDrop(s, rnd);
+            String sp = drop instanceof GameData.Special ? ((GameData.Special) drop).id : "";
+            String it = drop instanceof GameData.Item ? ((GameData.Item) drop).id : "";
+            boolean special = !sp.isEmpty() && specialIds.contains(sp) && !s.hasSpecial(sp);
+            boolean item = !it.isEmpty() && itemIds.contains(it) && !s.hasItem(it);
+            check(special ^ item, "elite pool draw is exactly one unowned real reward " + i);
+            if (!(special ^ item)) return;
+
+            GStore.Battle b = record(rev, true);
+            GStore.BattleResult result = s.settleBattle(b, baseGold, sp, it, false, 80, 60);
+            awarded += baseGold;
+            check(result != null && result.id.equals(rev) && result.enemyId.equals(enemy.id)
+                    && result.win && result.gold == baseGold
+                    && result.specialId.equals(sp) && result.itemId.equals(it)
+                    && s.gold() == awarded
+                    && s.specialCount() == spBefore + (special ? 1 : 0)
+                    && s.itemCount() == itBefore + (item ? 1 : 0)
+                    && (special ? s.hasSpecial(sp) : s.hasItem(it)),
+                  "actual elite reward and gold settled together " + i);
+            if (result == null) return;
+
+            s = new GStore(new android.content.Context());
+            GStore.BattleResult resumed = s.currentBattleResult();
+            GStore.BattleResult retried = s.settleBattle(record(rev, true),
+                    baseGold + 99, "", "", false, 80, 1);
+            check(resumed != null && retried != null && resumed.id.equals(rev)
+                    && resumed.specialId.equals(sp) && resumed.itemId.equals(it)
+                    && retried.gold == baseGold && retried.playerHp == 60
+                    && retried.specialId.equals(sp) && retried.itemId.equals(it)
+                    && s.gold() == awarded && s.specialCount() + s.itemCount() == i + 1
+                    && s.dayStat(b.day).optInt("battles") == i + 1,
+                  "elite durable result reload and duplicate settlement preserve one award " + i);
+            boolean finished = s.completeBattle(rev, "4|4");
+            check(finished && s.completeBattle(rev, "4|4"),
+                  "elite reward acknowledgement is idempotent " + i);
+            if (!finished) return;
+        }
+        check(s.specialCount() == specialIds.size() && s.itemCount() == itemIds.size(),
+              "all real special and item rewards acquired once");
+        drop = g.rollEliteDrop(s, rnd);
+        check(drop == null, "elite pool exhausted returns null, not another owned reward");
+        boolean began = s.beginBattle(s.curRow(), 0, enemy.id, -1);
+        check(began, "exhausted elite encounter created");
+        if (!began) return;
+        String rev = s.battleId();
+        int exhaustedGold = baseGold + g.eliteGold / 2;
+        // The View proposes this compensation only on a won elite with a null drop.
+        GStore.Battle b = record(rev, true);
+        GStore.BattleResult result = s.settleBattle(b, exhaustedGold, "", "", false, 80, 60);
+        awarded += exhaustedGold;
+        GStore.BattleResult resumed = new GStore(new android.content.Context())
+                .settleBattle(record(rev, true), exhaustedGold + 99, "", "", false, 80, 1);
+        check(result != null && resumed != null && result.specialId.isEmpty()
+                && result.itemId.isEmpty() && result.gold == exhaustedGold
+                && resumed.gold == exhaustedGold && s.gold() == awarded
+                && s.specialCount() == specialIds.size() && s.itemCount() == itemIds.size()
+                && s.dayStat(b.day).optInt("battles") == total + 1,
+              "exhausted-pool gold compensation persists exactly once");
+
+        // Even an invalid caller-provided real reward ID on defeat cannot grant
+        // inventory or gold. Check both variants against separate fresh stores.
+        for (boolean special : new boolean[] { true, false }) {
+            s = cleanStore();
+            s.setMap("4|4");
+            s.addGold(7);
+            String reward = special ? specialIds.iterator().next() : itemIds.iterator().next();
+            began = s.beginBattle(0, 0, enemy.id, -1);
+            check(began, "elite-loss fixture: " + (special ? "special" : "item"));
+            if (!began) return;
+            rev = s.battleId();
+            result = s.settleBattle(record(rev, false), baseGold,
+                    special ? reward : "", special ? "" : reward, false, 80, 0);
+            resumed = new GStore(new android.content.Context())
+                    .settleBattle(record(rev, true), baseGold,
+                        special ? reward : "", special ? "" : reward, false, 80, 80);
+            check(result != null && resumed != null && !result.win && !resumed.win
+                    && result.gold == 0 && resumed.gold == 0 && result.specialId.isEmpty()
+                    && result.itemId.isEmpty() && s.gold() == 7
+                    && s.specialCount() == 0 && s.itemCount() == 0,
+                  "elite loss cannot grant reward or turn into win on retry: "
+                        + (special ? "special" : "item"));
+        }
+        g.storeRef = null;
+    }
+
 }

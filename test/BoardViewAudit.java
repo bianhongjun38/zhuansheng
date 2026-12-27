@@ -98,12 +98,53 @@ public class BoardViewAudit {
         ok("重登后自动续传", src.contains("doUpload();"),
                 "重新登录后没有接着上传；玩家要自己再点一次");
 
-        // (5) 精英必须掉特殊词/道具。原来精英只多给 50 金币，特殊词唯一
-        //     来源是商店一次挂一个 —— 整局下来手里常年 1~2 个，词见不全。
-        ok("精英结算会掉东西", bsrc.contains("addEliteDrop()"),
-                "GBattleView 不再给精英掉落，精英又只剩金币");
-        ok("只有精英档才掉", bsrc.contains("elite"),
-                "掉落门槛改了，普通怪也会掉，精英就没有区别了");
+        // (5) 精英必须掉特殊词/道具。原来的 addEliteDrop() 已迁移到
+        //     prepareTerminal → settleTerminal → GStore 原子结算链路。
+        //     仍验真实生产源码的胜利门槛、两类掉落、补偿、持久化与展示；
+        //     BattleInteractionTest 用真实掉落池和存档验证实际发放与重试。
+        String terminalUI = compactSection(bsrc, "private void showEnd(boolean win)",
+                "private void prepareTerminal(boolean win)");
+        String proposal = compactSection(bsrc, "private void prepareTerminal(boolean win)",
+                "private void settleTerminal()");
+        String settle = compactSection(bsrc, "private void settleTerminal()",
+                "public Runnable onFinish");
+        String terminal = terminalUI + proposal + settle;
+        String gsrc = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("src/com/zsb/plan/GStore.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        String durable = compactSection(gsrc, "public BattleResult settleBattle(",
+                "public boolean completeBattle(");
+
+        ok("精英结算会掉东西", proposal.contains("Objectdrop=data.rollEliteDrop(store,rnd);")
+                        && proposal.contains("drop==null)proposalGold+=data.eliteGold/2;")
+                        && proposal.contains("dropinstanceofGameData.Special)proposalSpecial=((GameData.Special)drop).id;")
+                        && proposal.contains("dropinstanceofGameData.Item)proposalItem=((GameData.Item)drop).id;"),
+                "精英掉落提案必须包含真实掉落池的两类奖励，集齐时补偿金币");
+        ok("只有胜利的精英档才掉",
+                proposal.contains("if(win&&battle.enemy!=null&&battle.enemy.tier!=null"
+                        + "&&battle.enemy.tier.startsWith(\"elite\")){Objectdrop=data.rollEliteDrop(store,rnd);"),
+                "掉落门槛必须是胜利的精英，普通怪和败局不能发精英奖励");
+        ok("精英掉落进入原子结算",
+                terminalUI.contains("if(terminalResult==null&&terminalProposal==null)prepareTerminal(win);")
+                        && terminalUI.contains("if(terminalResult==null&&terminalProposal!=null)settleTerminal();")
+                        && settle.contains("terminalResult=store.settleBattle(terminalProposal,proposalGold,"
+                                + "proposalSpecial,proposalItem,mimicFight,proposalMaxHp,proposalHp);")
+                        && durable.contains("Stringspecial=b.win&&specialId!=null&&!specialId.isEmpty()&&!hasSpecial(specialId)")
+                        && durable.contains("Stringitem=b.win&&itemId!=null&&!itemId.isEmpty()&&!hasItem(itemId)")
+                        && durable.contains("o.put(\"special\",special);o.put(\"item\",item);")
+                        && durable.contains("SharedPreferences.Editoredit=sp.edit().putString(K_BATTLE_RESULT,o.toString()).putInt(\"gold\",")
+                        && durable.contains("edit.putString(\"specials\",a.toString());")
+                        && durable.contains("edit.putString(\"items\",a.toString());")
+                        && durable.contains("if(!edit.commit())returnnull;")
+                        && !terminal.contains("store.addSpecial(")
+                        && !terminal.contains("store.addItem(")
+                        && !terminal.contains("store.addGold("),
+                "掉落提案必须传入原子存档，且真实奖励、结果和金币一起提交");
+        ok("精英结果展示已持久化的奖励",
+                terminalUI.contains("item.id.equals(result.specialId)")
+                        && terminalUI.contains("item.id.equals(result.itemId)")
+                        && terminalUI.contains("result.gold"),
+                "结算界面必须从保存后的结果展示实际掉落和金币");
         // ④ 词汇塔顶栏必须一行放得下。
         //    原来顶栏和标题同一行、weight=1 抢剩余宽度，360dp 上只能写到
         //    「…特殊词 0 道」，后面被折到第二行且跟着 right 对齐，看着像乱码。
@@ -166,6 +207,13 @@ public class BoardViewAudit {
         System.out.println("  通过 " + pass + " 项，失败 " + fail + " 项");
         System.out.println("STAT " + pass + " " + fail);
         if (fail > 0) System.exit(1);
+    }
+
+    // 限制源码审计范围，避免别处的同名函数或字符串让失效的调用链误通过。
+    static String compactSection(String src, String start, String end) {
+        int from = src.indexOf(start);
+        int to = from < 0 ? -1 : src.indexOf(end, from + start.length());
+        return from < 0 || to < 0 ? "" : src.substring(from, to).replaceAll("\\s+", "");
     }
 
     static FontMetrics fm(Font f) {
