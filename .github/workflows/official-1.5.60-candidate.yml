@@ -124,11 +124,17 @@ jobs:
           delivery="$RUNNER_TEMP/official-candidate-delivery"
           mkdir -p "$delivery"
           # Pin Maven dependency used by the existing JVM regression runner.
-          curl --fail --silent --show-error --location --retry 3 \
-            --proto '=https' --tlsv1.2 \
-            https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar \
-            --output /tmp/json-20240303.jar
-          printf '%s  %s\n' '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' /tmp/json-20240303.jar | sha256sum --check
+          dep=org/json/json/20240303/json-20240303.jar
+          jar=/tmp/json-20240303.jar
+          sum=3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed
+          ok=0
+          for base in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2 https://repo1.maven.org/maven2; do
+            if curl --fail --silent --show-error --location --max-time 50 --retry 1 --proto '=https' --tlsv1.2 "$base/$dep" --output "$jar.part" && printf '%s  %s\n' "$sum" "$jar.part" | sha256sum --check; then
+              mv "$jar.part" "$jar"
+              ok=1; break
+            fi
+          done
+          test "$ok" = 1 || { echo "::error::No mirror returned the pinned regression dependency"; exit 1; }
           # --candidate explicitly defers only live-publication fallback checks,
           # while exercising all other regression, Android and signature checks.
           python3 verify.py --candidate | tee "$delivery/verify.log"
