@@ -17,7 +17,7 @@ import zipfile
 import release_candidate as verified
 
 ROOT = Path(__file__).resolve().parents[1]
-BRANCH = "refs/heads/redesign/deckbuilder-native"
+BRANCH = "refs/heads/redesign/atlas-native"
 BASELINE_SIZE = 486_674_165
 BASELINE_SHA = "9ce65d750f562186342dce4d3f229146f8f62f43ef8baf8a77bc576c881b6a6c"
 ATLAS_INVENTORY_SHA = "1579882e784e5c234ea3c65838862b95bac387829a79bdac42330359daae355d"
