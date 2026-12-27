@@ -12,6 +12,7 @@
 退出码 0 = 全部通过，非 0 = 有失败项。
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -508,6 +509,45 @@ def main():
     check("KaTeX 资源已移除", not _kx,
           "" if not _kx else "又出现了 %d 个 katex 文件（数学题不排公式了，"
           "这套 310KB 资源没用）" % len(_kx))
+
+    # The three already-published repository textbooks now ship directly in
+    # both isolated and future production APKs. Verify the exact allowlisted
+    # source and packaged bytes instead of treating a PDF filename as proof.
+    books = {
+        "comp_book.pdf": (5_530_817, "a4898347b613f724abbb08f2bd8b693584ab0e68fd779eae686400178b55e1d0"),
+        "eng_book.pdf": (2_001_028, "933a1a936c534f64cc39c8d8fdb500fc9b55b6a6247248088e03480c27d1f625"),
+        "math_book.pdf": (4_786_059, "f6fec72c474f6cb6721a948938bd65cfc129c2d9947057c642de23322c57314f"),
+    }
+    try:
+        with zipfile.ZipFile(ascii_apk) as archive:
+            packaged = [n for n in archive.namelist() if n.startswith("assets/books/") and n.lower().endswith(".pdf")]
+            expected = {"assets/books/" + n for n in books}
+            if len(packaged) != len(expected) or set(packaged) != expected:
+                raise ValueError("missing, duplicate or unexpected book PDF")
+            for name, (size, digest) in books.items():
+                path = os.path.join(PROJ, "pages", "books", name)
+                if not os.path.isfile(path) or os.path.islink(path) or os.path.getsize(path) != size:
+                    raise ValueError("book source missing or wrong size: " + name)
+                entry = "assets/books/" + name
+                if archive.getinfo(entry).file_size != size:
+                    raise ValueError("book PDF size differs: " + name)
+                h = hashlib.sha256()
+                with open(path, "rb") as source, archive.open(entry) as packaged_book:
+                    if source.read(5) != b"%PDF-":
+                        raise ValueError("book source is not a PDF: " + name)
+                    source.seek(0)
+                    while True:
+                        a = source.read(1024 * 1024); b = packaged_book.read(1024 * 1024)
+                        if a != b:
+                            raise ValueError("book PDF bytes differ: " + name)
+                        if not a:
+                            break
+                        h.update(a)
+                if h.hexdigest() != digest:
+                    raise ValueError("book PDF SHA-256 differs: " + name)
+        check("三册离线教材 PDF 与公开仓库源逐字节一致", True, "3 册 / 12,317,904 B")
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        check("三册离线教材 PDF 与公开仓库源逐字节一致", False, str(exc))
 
     # 方法级行为由 MathTest / EngTrainTest / FormulaAudit / PlotAudit /
     # ExprInputTest 在桌面逐条验证，这里只确认类真的进了 dex（上面已 check）。

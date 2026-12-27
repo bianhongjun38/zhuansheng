@@ -64,11 +64,21 @@ def verify_assets(apk, atlas):
     }
     native_assets.update("assets/math/" + name for name in build.MATH_ASSETS)
     native_assets.update("assets/ziwei/" + name for name in build.ZIWEI_ASSETS)
+    books = build.published_book_assets()
+    book_index = "assets/books/books.json"
+    native_assets.update(books)
+    native_assets.add(book_index)
     with zipfile.ZipFile(apk) as archive:
         actual = {info.filename: info for info in archive.infolist()}
         check(len(actual) == len(archive.infolist()) and "classes.dex" in actual and native_assets <= actual.keys(),
               "无重复条目，包含原生模块与数学、紫微、词汇塔和题库资源")
         check(archive.testzip() is None, "APK 所有条目可读，ZIP CRC 校验通过")
+        packaged_books = {name for name in actual if name.casefold().startswith("assets/books/")}
+        check(packaged_books == set(books) | {book_index}
+              and archive.read(book_index) == (PROJECT / book_index).read_bytes()
+              and all(actual[name].compress_type == zipfile.ZIP_STORED
+                      and archive.read(name) == path.read_bytes() for name, path in books.items()),
+              "原教材索引与三册公开教材逐字节一致，完整离线原图源，无额外本地教材缓存")
         atlas_prefix = "assets/atlas/"
         packaged = {name for name in actual if name.startswith(atlas_prefix)}
         if atlas is None:

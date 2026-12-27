@@ -7,6 +7,9 @@ independent review; real input and state assertions are not replaced by images.
 """
 import argparse
 import hashlib
+import io
+import subprocess
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -45,6 +48,7 @@ class Smoke(ui.Smoke):
     def __init__(self, serial, out, lane):
         super().__init__(serial, out)
         self.lane = lane
+        self.image_cap = 28 if lane == "native" else MAX_IMAGES
         self.result.update(lane=lane, coverage="Fresh hosted Android emulator, exact isolated preview APK; actual native touch interaction only.", unverified=[], limitations=[])
         self.failures = []
         self.infra_failures = []
@@ -67,11 +71,11 @@ class Smoke(ui.Smoke):
         if not self.foreground():
             return
         if failure:
-            if self.seq >= MAX_IMAGES:
+            if self.seq >= self.image_cap:
                 return
             name = "failure.png"
         else:
-            if self.seq >= MAX_IMAGES:
+            if self.seq >= self.image_cap:
                 raise ui.AssertionFailure("Evidence screenshot cap reached")
             self.seq += 1
             name = f"{self.seq:02d}-{slug}.png"
@@ -82,31 +86,134 @@ class Smoke(ui.Smoke):
         else:
             raise ui.Infrastructure("Native evidence screenshot unavailable")
 
-    def motion_burst(self,event,started):
-        # Capture the actual in-flight frames, not a new simulated animation.
-        # Foreground was checked just before the real tap; confirm again after
-        # the burst. No screen recording outside the isolated synthetic app.
-        buf=[]
-        for ix in range(3):
-            if self.seq+len(buf) >= MAX_IMAGES-1:
-                break
-            raw=self.adb("exec-out","screencap","-p",binary=True)
-            elapsed=round((time.monotonic()-started)*1000)
-            if raw.startswith(ui.PNG) and len(raw)<=8*1024*1024:
-                buf.append((ix,raw,elapsed))
-            time.sleep(.04)
-        check(self.foreground(),"Motion capture left the synthetic app")
-        frames=[]
-        for ix,raw,elapsed in buf:
-            self.seq+=1
-            name=f"{self.seq:02d}-motion-{event}-{ix+1}.png"
-            (self.out/name).write_bytes(raw)
-            frames.append(dict(file=name,after_input_ms=elapsed,sha256=hashlib.sha256(raw).hexdigest()))
-        self.result["screenshots"].extend(frame["file"] for frame in frames)
-        self.result.setdefault("motion_evidence",[]).append(dict(event=event,frames=frames))
-        if len({f["sha256"] for f in frames})<2 or not any(f["after_input_ms"]<=1000 for f in frames):
-            self.result["unverified"].append(dict(test="animation "+event,
-                                                  reason="hosted capture did not resolve distinct in-flight frames"))
+    def record_motion(self,event,action):
+        # Record the isolated guest BEFORE real touch input. The guest command
+        # writes a short silent AVC clip and exits by its own time limit.
+        # Original video remains unchanged; ffmpeg only decodes evidence frames.
+        check(event in ("play","draw","reshuffle"),"Unknown motion recording event")
+        check(self.foreground(),"Motion recording app foreground missing")
+        self.offline()
+        guest="/data/local/tmp/zsb-motion-"+event+".mp4"
+        proc=None
+        begin=time.monotonic()
+        setup_error=None
+        try:
+            proc=subprocess.Popen(["adb","-s",self.serial,"shell","screenrecord",
+                                   "--time-limit","7","--size","720x1280","--bit-rate","2500000",guest],
+                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            # A visible preroll allows the device compositor and encoder to
+            # start before the action, unlike delayed sequential screencaps.
+            time.sleep(1.15)
+            if proc.poll() is not None:
+                setup_error="Android screenrecord exited before the touch"
+        except OSError:
+            setup_error="Hosted screenrecord process could not launch"
+        dispatch=time.monotonic()
+        action_error=None
+        try:
+            action()
+        except Exception as exc:
+            action_error=exc
+        returned=time.monotonic()
+        if proc is not None:
+            try:
+                rc=proc.wait(timeout=12)
+                if rc != 0 and setup_error is None:
+                    setup_error="Android screenrecord returned "+str(rc)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill();proc.wait()
+                setup_error="Bounded Android screenrecord did not finish"
+        try:
+            if action_error is not None:raise action_error
+            if setup_error:
+                self.result["unverified"].append({"test":"animation "+event,"reason":setup_error})
+                return
+            if not self.foreground():
+                self.result["unverified"].append({"test":"animation "+event,"reason":"App left foreground during motion recording"})
+                return
+            self.offline()
+            binary=self.adb("exec-out","cat",guest,timeout=25,binary=True)
+            if len(binary)<512 or len(binary)>8*1024*1024 or b"ftyp" not in binary[:32]:
+                self.result["unverified"].append({"test":"animation "+event,"reason":"Guest recording missing or outside video size limit"})
+                return
+            with tempfile.TemporaryDirectory(prefix="zsb-motion-") as folder:
+                clip=Path(folder)/("motion-"+event+".mp4")
+                clip.write_bytes(binary)
+                try:
+                    probe=subprocess.run(["ffprobe","-v","error","-show_streams","-show_format",
+                                          "-of","json",str(clip)],capture_output=True,timeout=20,check=False)
+                    if probe.returncode!=0:raise ValueError("ffprobe rejected recording")
+                    info=json.loads(probe.stdout)
+                    streams=info.get("streams",[])
+                    video=[s for s in streams if s.get("codec_type")=="video"]
+                    duration=float(info["format"]["duration"])
+                    if (len(video)!=1 or len(streams)!=1 or video[0].get("codec_name")!="h264"
+                            or not 0<duration<=10 or video[0].get("width")!=720
+                            or video[0].get("height")!=1280):
+                        raise ValueError("unexpected recording stream")
+                except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired):
+                    self.result["unverified"].append({"test":"animation "+event,"reason":"Raw guest video format could not be verified"})
+                    return
+                dispatch_ms=round((dispatch-begin)*1000);return_ms=round((returned-begin)*1000)
+                filename="motion-"+event+".mp4"
+                item={"event":event,"video":{"file":filename,"sha256":hashlib.sha256(binary).hexdigest(),
+                      "bytes":len(binary),"duration_seconds":duration,"width":720,"height":1280},
+                      "input_dispatch_host_ms":dispatch_ms,"input_return_host_ms":return_ms,
+                      "timing_note":"Frame timestamps are video seek times; after_input_ms is approximate relative to the host recording request and input dispatch, not a device-clock synchronization.",
+                      "frames":[]}
+                (self.out/filename).write_bytes(binary)
+                self.result.setdefault("motion_evidence",[]).append(item)
+                # Decode genuine source frames near the action/settlement,
+                # compare only the game region (not time/nav bars), and save
+                # the strongest two intermediate transitions. Original clip
+                # is also retained for independent visual review.
+                try:
+                    from PIL import Image,ImageChops,ImageStat
+                    low=max(.1,dispatch_ms/1000-.9)
+                    high=min(duration-.12,return_ms/1000+2.0)
+                    if high<=low:raise ValueError("empty input recording window")
+                    times=sorted({round(low+(high-low)*i/10,3) for i in range(11)})
+                    samples=[]
+                    prior=None
+                    for at in times:
+                        dec=subprocess.run(["ffmpeg","-nostdin","-v","error","-ss",str(at),
+                                            "-i",str(clip),"-frames:v","1","-f","image2pipe",
+                                            "-vcodec","png","-"],capture_output=True,timeout=18,check=False)
+                        if dec.returncode!=0 or not dec.stdout.startswith(ui.PNG):continue
+                        image=Image.open(io.BytesIO(dec.stdout)).convert("RGB")
+                        if image.size!=(720,1280):continue
+                        game=image.crop((8,60,712,1220)).resize((176,290)).convert("L")
+                        delta=0 if prior is None else ImageStat.Stat(ImageChops.difference(game,prior)).mean[0]
+                        samples.append((at,dec.stdout,float(delta)))
+                        prior=game
+                    # A moving sprite alone is not enough to establish actual
+                    # transfer mechanics; the saved clips are independently
+                    # reviewed alongside actual card/pile/UI trace assertions.
+                    changing=[s for s in samples if s[2]>=1.0]
+                    chosen=sorted(sorted(changing,key=lambda s:s[2],reverse=True)[:2],key=lambda s:s[0])
+                    for ix,(at,raw,delta) in enumerate(chosen):
+                        if self.seq>=self.image_cap-1:break
+                        self.seq+=1
+                        name=f"{self.seq:02d}-motion-{event}-{ix+1}.png"
+                        (self.out/name).write_bytes(raw)
+                        self.result["screenshots"].append(name)
+                        item["frames"].append({"file":name,"sha256":hashlib.sha256(raw).hexdigest(),
+                                               "timestamp_ms":round(at*1000),
+                                               "after_input_ms":round(at*1000)-dispatch_ms})
+                    if len(item["frames"])<2 or len({f["sha256"] for f in item["frames"]})<2:
+                        self.result["unverified"].append({"test":"animation "+event,"reason":"Raw video retained but two distinct transition frames not resolved"})
+                    else:
+                        self.result["unverified"]=[r for r in self.result["unverified"] if r.get("test")!="animation "+event]
+                        self.step("raw hosted motion recording and actual decoded transition frames",event=event)
+                except (OSError,ValueError,ImportError,subprocess.TimeoutExpired):
+                    self.result["unverified"].append({"test":"animation "+event,"reason":"Raw guest clip retained; host frame extraction unverified"})
+        finally:
+            try:self.adb("shell","rm","-f",guest,timeout=8)
+            except ui.Infrastructure:pass
+
 
     def offline(self):
         mode = self.adb("shell", "settings", "get", "global", "airplane_mode_on")
@@ -295,17 +402,18 @@ class Smoke(ui.Smoke):
         self.tap_node(self.enabled(root,"取消","取消选择"),"cancel physical preview")
         return self.tree()
 
-    def play_tap(self, root, card, rapid=False):
+    def play_tap(self, root, card, rapid=False, record=None):
         root=self.select(root,card)
         button=self.play_control(root,card["title"])
-        if rapid:
-            x,y=ui.center(button)
+        check(button is not None,"Direct cast confirmation missing")
+        x,y=ui.center(button)
+        if record is not None:
+            self.record_motion(record,lambda:self.adb("shell","input","tap",x,y))
+        elif rapid:
             check(self.foreground(),"Card cast app foreground missing")
-            started=time.monotonic()
             self.adb("shell","input","tap",x,y)
             self.adb("shell","input","tap",x,y)
-            self.motion_burst("play",started)
-            time.sleep(.65)
+            time.sleep(.9)
         else:
             self.tap_node(button,"direct card cast")
             time.sleep(.9)
@@ -313,24 +421,51 @@ class Smoke(ui.Smoke):
                          self.best(r,lambda v:"奖励选牌" in v or "继续路线" in v or "战斗结束" in v) is not None,
                          "direct action settlement")
 
+    def remove_non_action_clip(self,event):
+        # Only internally generated, exact allowlisted evidence files; the
+        # first input opened a modal and did not perform the recorded action.
+        items=self.result.get("motion_evidence",[])
+        keep=[]
+        for item in items:
+            if item.get("event")!=event:
+                keep.append(item);continue
+            for frame in item.get("frames",[]):
+                name=frame.get("file","")
+                if re.fullmatch(r"\d{2}-motion-"+event+r"-[12]\.png",name):
+                    (self.out/name).unlink(missing_ok=True)
+                    if name in self.result["screenshots"]:self.result["screenshots"].remove(name)
+            (self.out/("motion-"+event+".mp4")).unlink(missing_ok=True)
+        self.result["motion_evidence"]=keep
+        self.result["steps"]=[s for s in self.result["steps"] if not (s.get("event")==event and s.get("test","").startswith("raw hosted motion"))]
+        self.result["unverified"]=[r for r in self.result["unverified"] if r.get("test")!="animation "+event]
     def end_deck_turn(self, root):
         before=self.deck_state(root)
-        burst=before["draw"]<5 and not any(x["event"]=="reshuffle" for x in self.result.get("motion_evidence",[]))
+        record=before["draw"]<5 and not any(x["event"]=="reshuffle" for x in self.result.get("motion_evidence",[]))
         check(self.foreground(),"End-turn foreground missing")
         n=self.enabled(root,"结束回合")
         check(n is not None,"End-turn control absent")
-        started=time.monotonic()
-        x,y=ui.center(n); self.adb("shell","input","tap",x,y)
+        x,y=ui.center(n)
+        # If a playable visible card remains, native UI asks for confirmation;
+        # record the actual positive confirmation, not just the dialog.
+        has_playable=any(c["cost"]<=before["energy"] and "当前不可打出" not in c["desc"]
+                         for c in self.card_entries(root))
+        if record and not has_playable:
+            self.record_motion("reshuffle",lambda:self.adb("shell","input","tap",x,y))
+        else:
+            self.adb("shell","input","tap",x,y)
         time.sleep(.20)
         root=self.tree()
         if self.exact(root,"结束本回合？") is not None:
             n=self.enabled(root,"结束回合")
             check(n is not None,"End-turn confirmation missing")
-            x,y=ui.center(n); started=time.monotonic()
-            self.adb("shell","input","tap",x,y)
-            if burst:self.motion_burst("reshuffle",started)
-        elif burst:
-            self.motion_burst("reshuffle",started)
+            x,y=ui.center(n)
+            # A hidden playable card can still trigger confirmation. Discard
+            # the previous clip that only captured that modal and re-record
+            # the genuine action. Guest/app state has not yet changed.
+            if record and not has_playable:
+                self.remove_non_action_clip("reshuffle")
+            if record:self.record_motion("reshuffle",lambda:self.adb("shell","input","tap",x,y))
+            else:self.adb("shell","input","tap",x,y)
         root=self.steady_battle(lambda s:s["turn"]==before["turn"]+1,"new drawn hand")
         state=self.deck_state(root)
         self.partition(state)
@@ -380,6 +515,13 @@ class Smoke(ui.Smoke):
                          or self.enabled(r,"结束回合") is not None,"route or combat")
         if self.enabled(root,"结束回合") is None:
             self.capture("tower-route")
+            expand=self.enabled(root,"展开全图")
+            if expand is not None:
+                self.tap_node(expand,"expand actual route graph")
+                graph=self.wait(lambda r:self.enabled(r,"收起全图") is not None,"expanded route graph")
+                self.capture("expanded-route")
+                self.tap_node(self.enabled(graph,"收起全图"),"collapse route overview")
+                self.step("actual connected route graph expands and collapses")
             _,node=self.reveal(lambda v:v=="战斗" or v.startswith("战斗，"),"reachable first battle")
             self.tap_node(node,"first reachable battle")
         root=self.steady_battle(lambda s:s["turn"]==1,"initial finite hand")
@@ -410,7 +552,14 @@ class Smoke(ui.Smoke):
         self.capture("off-target")
         self.step("invalid enemy-card-to-self drag did not resolve")
         root,card=self.card_id(root,card["id"])
-        self.drag(ui.center(card["node"]),ui.center(self.card_target(root,True)))
+        start_pt,end_pt=ui.center(card["node"]),ui.center(self.card_target(root,True))
+        check(all(0<x<self.width and 0<y<self.height for x,y in (start_pt,end_pt)),
+              "Actual recorded drag would leave screen")
+        def drag_attack():
+            output=self.adb("shell","input","draganddrop",*start_pt,*end_pt,650)
+            if "Error:" in output or "Unknown command" in output:
+                raise ui.Infrastructure("Hosted Android drag gesture unavailable")
+        self.record_motion("play",drag_attack)
         expected=before["enemy_hp"]-max(0,CARD_KEYS[card["key"]][1]-before["enemy_block"])
         root=self.steady_battle(lambda s:s["enemy_hp"]==expected and s["energy"]==before["energy"]-card["cost"],
                                 "enemy drag deals direct damage")
@@ -458,7 +607,7 @@ class Smoke(ui.Smoke):
             root,c=self.pick_key(root,{"focus"},required=False)
             if c is not None and not saw_focus:
                 before=self.deck_state(root)
-                root=self.play_tap(root,c)
+                root=self.play_tap(root,c,record="draw")
                 root=self.steady_battle(lambda s:s["exhaust"]==before["exhaust"]+1,"focus real draw and exhaust")
                 after=self.deck_state(root)
                 self.partition(after)
@@ -579,10 +728,27 @@ class Smoke(ui.Smoke):
         picker=self.exact(root,"选择日期")
         if picker is not None:
             self.tap_node(picker,"date picker")
-            root=self.tree()
-            check(self.best(root,lambda v:"取消"==v or "确定"==v) is not None,"date picker unavailable")
-            self.back_native()
-            self.step("native calendar opens and cancels")
+            def date_button(tree,negative):
+                expected=("cancel","取消") if negative else ("ok","确定","确认")
+                resource="button2" if negative else "button1"
+                return next((n for n in self.nodes(tree)
+                             if n.get("enabled","true")!="false" and
+                             (n.get("resource-id","").endswith("/"+resource) or
+                              any(v.strip().lower() in expected for v in ui.labels(n)))
+                             and n.get("clickable")=="true"),None)
+            root=self.wait(lambda r:date_button(r,True) is not None and date_button(r,False) is not None,
+                           "actual Android date picker controls")
+            check(any(n.get("class","").endswith("DatePicker") or
+                      "date_picker" in n.get("resource-id","").lower() or
+                      "datepicker" in n.get("resource-id","").lower()
+                      for n in self.nodes(root)) or
+                  self.best(root,lambda v:re.match(r"^(\d{4}|[A-Za-z]+\s+\d{4})$",v) is not None) is not None,
+                  "Date picker visible calendar unavailable")
+            self.capture("date-picker")
+            self.tap_node(date_button(root,True),"cancel actual system-localized date picker")
+            root=self.wait(lambda r:self.exact(r,"今日") is not None and date_button(r,True) is None,
+                           "calendar dismissed to today")
+            self.step("native calendar opens and locale-safe cancel returns to today")
         else:
             self.result["limitations"].append("Date-picker button not present for guest's current plan date; historical plan selection tested separately.")
 
@@ -705,26 +871,95 @@ class Smoke(ui.Smoke):
         self.step("English answer receives real feedback")
         self.back_native()
 
+    def pdf_rendered(self,page,slug=None):
+        # Current reader exposes actual page-specific ImageView accessibility
+        # only when the PDF renderer succeeded. Additionally inspect the
+        # original displayed raster; a placeholder or blank white/black rect
+        # cannot pass even if somebody mistakes a label for rendered output.
+        page_pat=r"第\s*"+str(page)+r"\s*/\s*\d+\s*页"
+        def image(root):
+            return next((n for n in self.nodes(root) if n.get("class","").endswith("ImageView")
+                         and any(re.fullmatch(page_pat+r"\s*原图",v) for v in ui.labels(n))),None)
+        def success(root):
+            return image(root) is not None and self.best(root,lambda v:re.fullmatch(
+                         page_pat+r"\s*·\s*原图",v) is not None) is not None
+        root=self.wait(lambda r:success(r) or self.best(r,lambda v:"无法显示原图" in v or
+                       "原图需首次联网" in v or "原图暂不可用" in v) is not None,
+                       "actual offline PDF page "+str(page),seconds=60)
+        check(success(root),"Offline PDF original failed to render page "+str(page))
+        from PIL import Image,ImageStat
+        # The actual public computer book page 2 has a deliberately nearly
+        # blank upper section and ink near its bottom. Inspect actual rendered
+        # pixels, and if needed scroll the real image to its lower portion;
+        # blank placeholder screens still cannot satisfy this assertion.
+        for attempt in range(3):
+            node=image(root)
+            check(node is not None and self.foreground(),"PDF raster not foreground")
+            png=self.adb("exec-out","screencap","-p",binary=True)
+            check(png.startswith(ui.PNG),"PDF screenshot capture failed")
+            im=Image.open(io.BytesIO(png)).convert("RGB")
+            l,t,r,b=ui.bounds(node)
+            l,t,r,b=max(0,l),max(0,t),min(self.width,r),min(self.height,b)
+            check(r-l>=self.width*.35 and b-t>=self.height*.18,"Visible PDF raster is too small")
+            visible=im.crop((l,t,r,b)).convert("L").resize((220,280))
+            hist=visible.histogram()
+            dark=sum(hist[:100])/float(220*280);light=sum(hist[185:])/float(220*280)
+            ink=sum(hist[:180])/float(220*280)
+            spread=ImageStat.Stat(visible).stddev[0]
+            if ink>.005 and light>.15 and spread>10:break
+            if attempt<2:
+                x=(l+r)//2
+                self.touch("swipe",x,t+(b-t)*4//5,x,t+(b-t)//5,450)
+                root=self.wait(success,"same rendered PDF page after scrolling")
+        check(ink>.005 and light>.15 and spread>10,"Original page raster appears blank or unreadable")
+        digest=hashlib.sha256(visible.tobytes()).hexdigest()
+        if slug is not None and self.seq<self.image_cap:
+            self.seq+=1;name=f"{self.seq:02d}-{slug}.png"
+            (self.out/name).write_bytes(png)
+            self.result["screenshots"].append(name)
+        self.result.setdefault("pdf_raster",[]).append({"page":page,"crop_sha256":digest,
+                   "dark_fraction":round(dark,4),"ink_fraction":round(ink,4),"light_fraction":round(light,4),
+                   "contrast":round(spread,2)})
+        return root,visible
+
     def native_books(self):
         root=self.tool("计算机教材")
         root=self.wait(lambda r:self.exact(r,"看原图") is not None and
                        self.exact(r,"下一页") is not None,"native textbook reading")
         self.capture("computer-textbook")
+        check(self.apk is not None,"Exact hosted APK unavailable for full textbook asset proof")
+        with ZipFile(self.apk) as z:
+            for name in ("comp_book","eng_book","math_book"):
+                member="assets/books/"+name+".pdf"
+                check(member in z.namelist() and z.read(member)[:5]==b"%PDF-",
+                      "Exact preview missing required offline "+name)
         self.tap_exact(root,"看原图")
-        root=self.wait(lambda r:self.exact(r,"教材页面原图") is not None or
-                       self.best(r,lambda v:"无法显示原图" in v) is not None,"PDF original mode")
-        check(self.best(root,lambda v:"无法显示原图" in v) is None
-              and self.exact(root,"教材页面原图") is not None,"PDF original image not displayed")
-        self.capture("computer-pdf")
+        root,page1=self.pdf_rendered(1,"computer-pdf-page-one")
         self.tap_exact(root,"下一页")
-        root=self.wait(lambda r:self.exact(r,"教材页面原图") is not None,"PDF page advance")
-        self.step("actual computer textbook switches text/PDF and advances page")
+        root,page2=self.pdf_rendered(2,"computer-pdf-page-two")
+        from PIL import ImageChops,ImageStat
+        difference=ImageStat.Stat(ImageChops.difference(page1,page2)).mean[0]
+        check(difference>2,"Next PDF page is not a distinct actual rendered image")
+        self.tap_exact(root,"上一页")
+        root,back=self.pdf_rendered(1)
+        returned_difference=ImageStat.Stat(ImageChops.difference(page1,back)).mean[0]
+        check(returned_difference<3,"Previous PDF page does not return to actual first raster")
+        self.tap_exact(root,"看文字")
+        root=self.wait(lambda r:self.exact(r,"看原图") is not None and
+                       self.best(r,lambda v:"专升本" in v and "考试" in v) is not None,
+                       "return to original first text page")
+        self.step("computer textbook offline actual page 1 to 2 to 1 and text restoration",
+                  page_difference=round(difference,2),return_difference=round(returned_difference,2))
         self.back_native()
         root=self.tool("英语教材")
-        root=self.wait(lambda r:self.exact(r,"下一页") is not None,"English textbook")
+        root=self.wait(lambda r:self.exact(r,"看原图") is not None,"English textbook native text")
         self.capture("english-textbook")
-        self.step("English textbook native reader opens")
+        self.tap_exact(root,"看原图")
+        root,_=self.pdf_rendered(1,"english-pdf-page-one")
+        self.step("English textbook independently renders actual packaged offline original")
         self.back_native()
+        self.result["limitations"].append("Math textbook bytes verified in exact APK; its plan-specific original page route not exercised.")
+
 
     def native_math(self):
         # Native wrapper and actual WebView content are deliberately distinct.
@@ -737,29 +972,47 @@ class Smoke(ui.Smoke):
                 root=self.wait(lambda r:self.best(r,lambda v:"数学工具" in v or tool==v) is not None
                                and any(n.get("class","").endswith("WebView") for n in self.nodes(r)),
                                "actual math wrapper and WebView")
-                if tool in ("函数图像","符号运算"):self.capture(slug)
+                if tool=="函数图像":self.capture(slug)
                 self.step("native math route opens actual local WebView",route=tool)
                 if tool=="符号运算":
                     node=self.best(root,lambda v:v.startswith("一阶导"))
                     if node is None:
                         _,node=self.reveal(lambda v:v.startswith("一阶导"),"symbolic derivative action")
                     self.tap_node(node,"compute derivative of default x^3+2*x")
-                    root,_=self.reveal(lambda v:"3*x" in v.replace(" ","") or "3x²" in v
-                                       or "3x^2" in v.replace(" ",""),"symbolic derivative result")
-                    self.step("offline symbolic derivative produces actual expression")
+                    def derivative(v):
+                        s=re.sub(r"\s+","",v).replace("²","^2").replace("·","*").replace("×","*")
+                        return any(expr in s for expr in ("3*x^2+2","2+3*x^2","3x^2+2","2+3x^2"))
+                    root,_=self.reveal(derivative,"correct symbolic derivative result")
+                    self.capture(slug)
+                    self.step("offline symbolic derivative produces 3*x^2+2")
                 self.back_native()
             except (ui.Infrastructure,ui.AssertionFailure) as e:
                 self.result["unverified"].append({"test":tool,"reason":str(e)})
-                if self.seq<MAX_IMAGES-3:self.capture(slug+"-review")
+                if self.seq<self.image_cap-3:self.capture(slug+"-review")
                 self.launch_home(restart=True)
         root=self.tool("线性变换")
         root=self.wait(lambda r:self.exact(r,"变换") is not None,"native matrix tool")
         fields=[n for n in self.nodes(root) if n.get("class","").endswith("EditText")]
         check(len(fields)>=4,"native matrix cells missing")
-        self.tap_exact(root,"变换")
+        first=self.best(root,lambda v:v=="第 1 行，第 1 列")
+        check(first is not None and first.get("text","") in ("1.5","1.50"),
+              "Expected initial editable matrix coefficient")
+        self.tap_node(first,"first actual matrix coefficient")
+        self.adb("shell","input","keyevent","123") # MOVE_END
+        for _ in range(5):
+            self.adb("shell","input","keyevent","67") # DEL
+        self.adb("shell","input","text","2")
         root=self.tree()
+        first=self.best(root,lambda v:v=="第 1 行，第 1 列")
+        check(first is not None and first.get("text","")=="2","Actual matrix coefficient was not edited")
+        _,go=self.reveal(lambda v:v=="变换","matrix transform submit")
+        self.tap_node(go,"apply edited actual matrix")
+        time.sleep(.65)
+        root,reading=self.reveal(lambda v:"矩阵 A" in v and
+                re.search(r"行列式\s*1[.,]75(?:\s|（|\()",v) is not None and
+                re.search(r"迹\s*3(?:\s|$)",v) is not None,"edited matrix actual determinant and trace")
         self.capture("matrix-transform")
-        self.step("native matrix tool performs a transform")
+        self.step("edited first matrix coefficient from 1.5 to 2; actual determinant=1.75 and trace=3")
 
     def native_account(self):
         self.launch_home(restart=True)
@@ -871,8 +1124,8 @@ class Smoke(ui.Smoke):
                         if point:
                             self.touch("tap",*point);time.sleep(1.5);self.atlas_stage="catalog";break
                 except (ui.Infrastructure,ui.AssertionFailure):pass
-            if self.seq<MAX_IMAGES-1:self.capture("atlas-visual-review")
-            if self.atlas_stage=="catalog" and self.seq<MAX_IMAGES-1:
+            if self.seq<self.image_cap-1:self.capture("atlas-visual-review")
+            if self.atlas_stage=="catalog" and self.seq<self.image_cap-1:
                 self.atlas_scroll();self.capture("atlas-visual-review-words")
         self.offline()
         self.back_native()
@@ -889,7 +1142,7 @@ class Smoke(ui.Smoke):
             return
         self.tap_node(n,"open local Ziwei interface without personal information")
         root=self.wait(lambda r:self.exact(r,"紫微斗数") is not None,"Ziwei native wrapper")
-        if self.seq<MAX_IMAGES:self.capture("ziwei-wrapper")
+        if self.seq<self.image_cap:self.capture("ziwei-wrapper")
         self.step("optional Ziwei native wrapper opened without personal inputs")
 
     def native(self):
@@ -904,10 +1157,10 @@ class Smoke(ui.Smoke):
                 fn()
             except ui.AssertionFailure as e:
                 self.failures.append({"test":name,"reason":str(e)})
-                if self.seq<MAX_IMAGES-1:self.capture("native-case-unverified")
+                if self.seq<self.image_cap-1:self.capture("native-case-unverified")
             except ui.Infrastructure as e:
                 self.infra_failures.append({"test":name,"reason":str(e)})
-                if self.seq<MAX_IMAGES-1:
+                if self.seq<self.image_cap-1:
                     try:self.capture("native-case-unverified")
                     except Exception:pass
         self.result["unverified"].extend(self.failures+self.infra_failures)
@@ -950,7 +1203,7 @@ def main():
     except Exception as e:
         result["status"]="infrastructure_error";result["error"]="Unexpected native harness error: "+type(e).__name__
     finally:
-        if code and smoke is not None and smoke.seq<MAX_IMAGES and os.getenv("GITHUB_ACTIONS")=="true":
+        if code and smoke is not None and smoke.seq<smoke.image_cap and os.getenv("GITHUB_ACTIONS")=="true":
             try:smoke.capture("failure",failure=True)
             except Exception:pass
         (args.out/"result.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")

@@ -388,42 +388,57 @@ public class GModeView extends LinearLayout {
         final int nextRow = choosing ? row : row + 1;
         List<Integer> reachable = reachableNodes(map, row, col);
 
-        LinearLayout status = encounterHero("当前远征 · 第 " + (store.layer() + 1) + " 张地图",
-                "第 " + store.floorNo() + " 层", C_PURPLE);
+        // The route itself is the first destination, not a dashboard hidden below a menu.
+        LinearLayout status = box();
+        status.setBackground(StudyUI.wash(getContext(), C_PURPLE, 17));
+        status.setPadding(dp(12), dp(9), dp(12), dp(10));
         LinearLayout summary = new LinearLayout(getContext());
         summary.setGravity(Gravity.CENTER_VERTICAL);
-        summary.addView(statTile("路线进度", (row + 1) + " / " + map.rows(), C_FG),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        summary.addView(statTile("金币", String.valueOf(store.gold()), C_AMBER),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout titleColumn = new LinearLayout(getContext());
+        titleColumn.setOrientation(VERTICAL);
+        titleColumn.addView(StudyUI.text(getContext(), "第 " + store.floorNo() + " 层",
+                21, C_FG, true));
+        titleColumn.addView(StudyUI.text(getContext(), "地图 " + (store.layer() + 1)
+                + " · 路线 " + (row + 1) + " / " + map.rows(), 12, C_FG2, false));
+        summary.addView(titleColumn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView bag = StudyUI.button(getContext(), "牌组", C_BG3, C_FG);
         bag.setOnClickListener(v -> showBag());
+        bag.setContentDescription("牌组");
         summary.addView(bag);
         status.addView(summary);
+
         int maxHp = store.curMaxHp() > 0 ? store.curMaxHp() : data.playerHp;
         int hp = store.curHp() <= 0 ? maxHp : Math.min(store.curHp(), maxHp);
-        status.addView(resourceBar("生命", hp, maxHp, hp * 100 < maxHp * 30 ? C_RED : C_GREEN));
+        LinearLayout resources = new LinearLayout(getContext());
+        resources.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout hpBar = resourceBar("生命", hp, maxHp,
+                hp * 100 < maxHp * 30 ? C_RED : C_GREEN);
+        LinearLayout.LayoutParams hpSize = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.75f);
+        hpSize.rightMargin = dp(12);
+        resources.addView(hpBar, hpSize);
+        resources.addView(mapCounter("金币", String.valueOf(store.gold()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, .85f));
+        List<DeckBattle.Card> deck = DeckSession.deck(store);
+        resources.addView(mapCounter("构筑牌组", deck.size() + " 张", C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        status.addView(resources);
+        TextView deckSummary = StudyUI.text(getContext(), "构筑牌组 " + deck.size()
+                + " 张 · 可在牌组查看所有词牌", 11, C_FG2, false);
+        status.addView(deckSummary);
         if (store.campHeal() > 0) status.addView(sub("待用补给 +" + store.campHeal()
                 + " 生命 · 下场战斗兑现"));
-        LinearLayout metrics = new LinearLayout(getContext());
-        metrics.addView(statTile("答对", String.valueOf(store.right()), C_TEAL),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        metrics.addView(statTile("答错", String.valueOf(store.wrong()), C_RED),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        metrics.addView(statTile("特殊词", String.valueOf(store.specialCount()), C_AMBER),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        metrics.addView(statTile("道具", String.valueOf(store.itemCount()), C_FG),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        status.addView(metrics);
-        List<DeckBattle.Card> deck = DeckSession.deck(store);
-        status.addView(sub("构筑牌组 " + deck.size() + " 张 · 开战后从这副牌抽取，不按题目随机发牌。"));
         body.addView(status);
+
+        final int firstFloor = store.floorNo() - row;
+        body.addView(mapOverview(map, nextRow, reachable, firstFloor));
 
         if (nextRow < map.rows()) {
             LinearLayout choices = box();
             choices.addView(eyebrow("下一步 · 路线决策", C_PURPLE));
             choices.addView(title("选择下一站"));
-            choices.addView(sub("先评估生命、金币与战斗风险。"));
+            choices.addView(sub("也可直接点上方地图的高亮站点。"));
             List<GameData.Node> next = map.row(nextRow);
             for (int c = 0; c < next.size(); c++) {
                 if (!reachable.contains(c)) continue;
@@ -434,15 +449,20 @@ public class GModeView extends LinearLayout {
             body.addView(choices);
         }
 
-        LinearLayout overview = box();
-        overview.addView(eyebrow("TOWER MAP", C_TEAL));
-        overview.addView(title("路线一览"));
-        overview.addView(sub(store.mapRaw().startsWith(EDGE_MAP_PREFIX)
-                ? "沿连线向前；亮色节点可进入，带对勾表示已到达。"
-                : "旧路线保持原有可选站点；连线供参考，带对勾表示已到达。"));
-        int firstFloor = store.floorNo() - row;
-        overview.addView(new RouteGraph(getContext(), map, nextRow, reachable, firstFloor));
-        body.addView(overview);
+        // Lifetime learning and old collections stay available, without dominating the game map.
+        LinearLayout records = box();
+        records.addView(eyebrow("本机学习与藏品记录", C_FG2));
+        LinearLayout metrics = new LinearLayout(getContext());
+        metrics.addView(mapCounter("答对", String.valueOf(store.right()), C_TEAL),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(mapCounter("答错", String.valueOf(store.wrong()), C_RED),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(mapCounter("旧收藏", String.valueOf(store.specialCount()), C_AMBER),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metrics.addView(mapCounter("旧道具", String.valueOf(store.itemCount()), C_FG),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        records.addView(metrics);
+        body.addView(records);
 
         body.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
                 .setTitle("重新开始路线？")
@@ -450,6 +470,62 @@ public class GModeView extends LinearLayout {
                 .setNegativeButton("继续当前路线", null)
                 .setPositiveButton("重新开始", (dialog, which) -> resetRoute())
                 .show()));
+    }
+
+    /** Compact portrait map window; expand to see the same real graph in full.
+     * No route/visit state is changed by switching the presentation size. */
+    private LinearLayout mapOverview(GameData.RouteMap map, int nextRow,
+                                     List<Integer> reachable, int firstFloor) {
+        LinearLayout overview = box();
+        overview.setPadding(dp(11), dp(9), dp(11), dp(11));
+        LinearLayout heading = new LinearLayout(getContext());
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout label = new LinearLayout(getContext());
+        label.setOrientation(VERTICAL);
+        label.addView(StudyUI.text(getContext(), "路线一览", 21, C_FG, true));
+        label.addView(StudyUI.text(getContext(), "连线地图 · 点亮节点前往", 11, C_TEAL, false));
+        heading.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView expand = StudyUI.button(getContext(), "展开全图", C_BG3, C_FG);
+        expand.setTextSize(12);
+        expand.setPadding(dp(8), dp(5), dp(8), dp(5));
+        heading.addView(expand);
+        overview.addView(heading);
+        TextView info = StudyUI.text(getContext(), "", 12, C_FG2, false);
+        info.setPadding(dp(3), dp(3), 0, dp(6));
+        overview.addView(info);
+        LinearLayout graphHolder = new LinearLayout(getContext());
+        graphHolder.setOrientation(VERTICAL);
+        overview.addView(graphHolder);
+        final boolean[] full = {false};
+        Runnable refresh = () -> {
+            graphHolder.removeAllViews();
+            int width = Math.min(4, map.rows());
+            int begin = full[0] ? 0 : Math.max(0, Math.min(nextRow - 1, map.rows() - width));
+            int end = full[0] ? map.rows() : Math.min(map.rows(), begin + width);
+            graphHolder.addView(new RouteGraph(getContext(), map, nextRow, reachable,
+                    firstFloor, begin, end));
+            expand.setText(full[0] ? "收起全图" : "展开全图");
+            String range = "第 " + (firstFloor + begin) + "–" + (firstFloor + end - 1) + " 层";
+            info.setText(range + " · " + (store.mapRaw().startsWith(EDGE_MAP_PREFIX)
+                    ? "连线限制可选路径" : "旧路线保留原可选站点"));
+        };
+        expand.setOnClickListener(v -> {
+            if (!v.isAttachedToWindow()) return;
+            full[0] = !full[0];
+            refresh.run();
+        });
+        refresh.run();
+        return overview;
+    }
+
+    private LinearLayout mapCounter(String label, String value, int tint) {
+        LinearLayout col = new LinearLayout(getContext());
+        col.setOrientation(VERTICAL);
+        col.setPadding(dp(2), dp(4), dp(2), dp(4));
+        col.addView(StudyUI.text(getContext(), label, 11, C_FG2, false));
+        col.addView(StudyUI.text(getContext(), value, 17, tint, true));
+        return col;
     }
 
     private void resetRoute() {
@@ -1419,31 +1495,34 @@ public class GModeView extends LinearLayout {
         private final GameData.RouteMap map;
         private final List<List<TextView>> chips = new ArrayList<>();
         private final List<LinearLayout> lines = new ArrayList<>();
-        private final int nextRow;
+        private final int nextRow, rowOffset;
         private final List<Integer> reachable;
         private final Paint wire = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path trace = new Path();
+        private final DashPathEffect dash = new DashPathEffect(new float[]{dp(3), dp(4)}, 0);
 
         RouteGraph(Context context, GameData.RouteMap map, int nextRow,
-                   List<Integer> reachable, int firstFloor) {
+                   List<Integer> reachable, int firstFloor, int from, int until) {
             super(context);
             this.map = map;
             this.nextRow = nextRow;
+            this.rowOffset = from;
             this.reachable = new ArrayList<>(reachable);
             setOrientation(VERTICAL);
-            setPadding(0, dp(10), 0, dp(8));
+            setPadding(dp(5), dp(5), dp(5), dp(7));
+            setBackground(round(C_BG, 14, C_LINE));
             setClipChildren(false);
             wire.setStrokeCap(Paint.Cap.ROUND);
             wire.setStyle(Paint.Style.STROKE);
-            for (int r = 0; r < map.rows(); r++) {
+            for (int r = from; r < until; r++) {
                 LinearLayout line = new LinearLayout(context);
                 line.setGravity(Gravity.CENTER_VERTICAL);
-                line.setPadding(0, dp(r == 0 ? 2 : 14), 0, dp(2));
+                line.setPadding(0, dp(r == from ? 2 : 11), 0, dp(2));
                 TextView floor = StudyUI.text(context, String.valueOf(firstFloor + r), 12,
                         r == nextRow ? C_PURPLE : C_FG3, true);
                 floor.setGravity(Gravity.CENTER_VERTICAL);
                 floor.setContentDescription("第 " + (firstFloor + r) + " 层");
-                line.addView(floor, new LinearLayout.LayoutParams(dp(28), dp(54)));
+                line.addView(floor, new LinearLayout.LayoutParams(dp(28), dp(48)));
                 List<TextView> layer = new ArrayList<>();
                 for (int c = 0; c < map.row(r).size(); c++) {
                     final int target = c;
@@ -1451,26 +1530,36 @@ public class GModeView extends LinearLayout {
                     boolean available = r == nextRow && reachable.contains(c);
                     boolean visited = store.isVisited(r, c) && r < nextRow;
                     String name = nodeName(node.type);
-                    int tint = available ? nodeColor(node.type) : visited ? C_TEAL : C_FG3;
+                    int typeColor = nodeColor(node.type);
+                    int tint = available ? typeColor : visited ? C_TEAL
+                            : StudyUI.mix(C_FG3, typeColor, .26f);
                     String label = (visited ? "✓ " : "") + name;
                     TextView chip = available ? StudyUI.button(context, label, C_BG3, tint)
                             : StudyUI.text(context, label, 12, tint, true);
                     chip.setTextSize(12);
                     chip.setGravity(Gravity.CENTER);
-                    chip.setMinHeight(dp(54));
-                    chip.setPadding(dp(3), dp(8), dp(3), dp(8));
+                    chip.setMinHeight(dp(48));
+                    chip.setPadding(dp(3), dp(5), dp(3), dp(5));
                     chip.setBackground(available
-                            ? StudyUI.touch(context, C_BG3, 12, tint) : round(C_BG, 12, C_LINE));
+                            ? StudyUI.touch(context, StudyUI.mix(C_BG3, tint, .16f), 13, tint)
+                            : round(visited ? StudyUI.mix(C_BG, C_TEAL, .09f) : C_BG2,
+                            13, visited ? C_TEAL : C_LINE));
                     chip.setContentDescription("第 " + (firstFloor + r) + " 层 " + name
                             + "，" + (available ? "可前往" : visited ? "已到达" : "尚未开放"));
-                    if (available) chip.setOnClickListener(v -> enterNode(nextRow, target, node.type));
-                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    size.leftMargin = dp(4);
-                    size.rightMargin = dp(4);
+                    if (available) chip.setOnClickListener(v -> {
+                        if (v.isAttachedToWindow()) enterNode(nextRow, target, node.type);
+                    });
+                    // Give single and branching floors true graph-node centres, rather
+                    // than stretching a one-node floor into a long menu button.
+                    line.addView(new android.widget.Space(context), new LinearLayout.LayoutParams(
+                            0, dp(1), 1f));
+                    LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(64),
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
                     line.addView(chip, size);
                     layer.add(chip);
                 }
+                line.addView(new android.widget.Space(context), new LinearLayout.LayoutParams(
+                        0, dp(1), 1f));
                 lines.add(line);
                 chips.add(layer);
                 addView(line);
@@ -1479,20 +1568,20 @@ public class GModeView extends LinearLayout {
 
         @Override protected void dispatchDraw(Canvas canvas) {
             for (int r = 0; r + 1 < chips.size(); r++) {
+                int mapRow = rowOffset + r;
                 LinearLayout a = lines.get(r), b = lines.get(r + 1);
                 for (int c = 0; c < chips.get(r).size(); c++) {
                     TextView from = chips.get(r).get(c);
-                    for (int toIndex : map.row(r).get(c).next) {
+                    for (int toIndex : map.row(mapRow).get(c).next) {
                         if (toIndex < 0 || toIndex >= chips.get(r + 1).size()) continue;
                         TextView to = chips.get(r + 1).get(toIndex);
-                        boolean active = r + 1 == nextRow && reachable.contains(toIndex)
-                                && store.isVisited(r, c);
-                        boolean walked = store.isVisited(r, c) && store.isVisited(r + 1, toIndex)
-                                && r + 1 < nextRow;
+                        boolean active = mapRow + 1 == nextRow && reachable.contains(toIndex)
+                                && store.isVisited(mapRow, c);
+                        boolean walked = store.isVisited(mapRow, c) && store.isVisited(mapRow + 1, toIndex)
+                                && mapRow + 1 < nextRow;
                         wire.setColor(active ? C_PURPLE : walked ? C_TEAL : C_LINE);
-                        wire.setStrokeWidth(dp(active || walked ? 2 : 1));
-                        wire.setPathEffect(active || walked ? null
-                                : new DashPathEffect(new float[]{dp(3), dp(4)}, 0));
+                        wire.setStrokeWidth(dp(active || walked ? 2.4f : 1.2f));
+                        wire.setPathEffect(active || walked ? null : dash);
                         float ax = a.getLeft() + from.getLeft() + from.getWidth() / 2f;
                         float ay = a.getTop() + from.getBottom();
                         float bx = b.getLeft() + to.getLeft() + to.getWidth() / 2f;

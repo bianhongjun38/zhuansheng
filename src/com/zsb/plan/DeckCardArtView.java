@@ -20,16 +20,20 @@ final class DeckCardArtView extends LinearLayout {
     private final boolean playable;
     private final String label;
     private boolean ready;
+    private final TextView costView, tag, title, wordView, body;
+    private final Sigil art;
+    private final String fullEffect, shortEffect;
+    private int displayMode=-1;
 
-    DeckCardArtView(Context c, String name, String type, String effect, int cost,
+    DeckCardArtView(Context c, String name, String word, String type, String effect, String compactEffect, int cost,
                     int tone, boolean playable, long instanceId, String key, String targetLabel) {
         super(c);
         this.playable = playable;
         ink = tone == ATTACK ? 0xFFFFB477 : tone == GUARD ? 0xFF8BCFFC
                 : tone == POWER ? 0xFFC7ADF8 : 0xFF76E4C4;
-        name = safe(name); type = safe(type); effect = safe(effect);
+        name=safe(name);word=safe(word);type=safe(type);effect=safe(effect);fullEffect=effect;shortEffect=safe(compactEffect);
         String price = cost < 0 ? "—" : Integer.toString(cost);
-        label = name + "，" + type + "，能量 " + price + "，" + effect
+        label = name + (word.isEmpty()||name.contains(word)?"":" · "+word) + "，" + type + "，能量 " + price + "，" + effect
                 + (playable ? "" : "，当前不可打出")
                 + "，牌ID " + instanceId + "，牌型 " + safe(key) + "，目标 " + safe(targetLabel);
         setOrientation(VERTICAL);
@@ -40,31 +44,38 @@ final class DeckCardArtView extends LinearLayout {
 
         LinearLayout header = new LinearLayout(c);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView costView = text(price, 16, StudyUI.TEXT, true);
+        costView = text(price, 16, StudyUI.TEXT, true);
         costView.setGravity(Gravity.CENTER);
         costView.setMinWidth(dp(30));
         costView.setMinHeight(dp(30));
         costView.setPadding(dp(4), dp(3), dp(4), dp(3));
         costView.setBackground(shape(mix(StudyUI.BG, ink, .26f), 12, ink, 1.5f));
         header.addView(costView);
-        TextView tag = text(type, 10.5f, ink, true);
+        tag = text(type, 10.5f, ink, true);
         tag.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         tag.setPadding(dp(4), 0, 0, 0);
         header.addView(tag, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        Sigil art = new Sigil(c, ink, tone, name.hashCode());
+        art = new Sigil(c, ink, tone, name.hashCode(),safe(key));
         LayoutParams plate = new LayoutParams(LayoutParams.MATCH_PARENT, dp(44));
         plate.topMargin = dp(3); plate.bottomMargin = dp(4);
         addView(art, plate);
 
-        TextView title = text(name, name.length() >= 12 ? 13f : 15f, StudyUI.TEXT, true);
+        title = text(name, 15f, StudyUI.TEXT, true);
         title.setGravity(Gravity.CENTER);
         title.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
         title.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         addView(title, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        TextView body = text(effect, 11.7f, StudyUI.TEXT, false);
+        wordView=text(word,11.5f,ink,true);
+        wordView.setGravity(Gravity.CENTER);
+        wordView.setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE);
+        wordView.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+        wordView.setVisibility(word.isEmpty()?GONE:VISIBLE);
+        addView(wordView,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+
+        body = text(effect, 11.7f, StudyUI.TEXT, false);
         body.setGravity(Gravity.CENTER);
         body.setPadding(dp(2), dp(5), dp(2), 0);
         body.setLineSpacing(dp(1.5f), 1f);
@@ -78,6 +89,34 @@ final class DeckCardArtView extends LinearLayout {
         });
         ready = true;
         setSelected(false);
+    }
+
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        // Compact faces fit five independent targets. Exact rules remain in
+        // the accessibility label and selection preview even on a small phone.
+        boolean compact=MeasureSpec.getSize(widthSpec)<dp(92);
+        int mode=compact?1:0;
+        if(mode!=displayMode){
+            displayMode=mode;
+            setPadding(dp(compact?3:8),dp(compact?5:7),dp(compact?3:8),dp(compact?6:8));
+            setMinimumHeight(dp(compact?135:150));
+            costView.setTextSize(compact?13:16);
+            costView.setMinWidth(dp(compact?22:30));
+            costView.setMinHeight(dp(compact?23:30));
+            costView.setPadding(dp(compact?2:4),dp(2),dp(compact?2:4),dp(2));
+            tag.setTextSize(compact?9:10.5f);
+            tag.setPadding(dp(2),0,0,0);
+            LayoutParams plate=(LayoutParams)art.getLayoutParams();
+            plate.height=dp(compact?29:44);plate.topMargin=dp(3);plate.bottomMargin=dp(compact?2:4);
+            art.setLayoutParams(plate);
+            title.setTextSize(compact?13:15);
+            wordView.setTextSize(compact?10:11.5f);
+            body.setTextSize(compact?10.4f:11.7f);
+            body.setPadding(dp(1),dp(4),dp(1),0);
+            body.setLineSpacing(dp(compact?0:1.5f),1f);
+            body.setText(compact&&!shortEffect.isEmpty()?shortEffect:fullEffect);
+        }
+        super.onMeasure(widthSpec,heightSpec);
     }
 
     @Override public void setSelected(boolean value) {
@@ -120,12 +159,13 @@ final class DeckCardArtView extends LinearLayout {
     /** A family of original etchings in a small metal-and-ink field. */
     private static final class Sigil extends View {
         final int ink, tone, variation;
+        final String key;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path path = new Path();
         final RectF box = new RectF();
-        Sigil(Context c, int ink, int tone, int seed) {
+        Sigil(Context c, int ink, int tone, int seed,String key) {
             super(c);
-            this.ink = ink; this.tone = tone; variation = (seed & 0x7fffffff) % 3;
+            this.ink = ink; this.tone = tone; this.key=key;variation = (seed & 0x7fffffff) % 3;
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         @Override protected void onDraw(Canvas canvas) {
@@ -147,7 +187,34 @@ final class DeckCardArtView extends LinearLayout {
             canvas.drawCircle(x,y,r*1.35f,p);
             p.setColor(ink); p.setStrokeWidth(u*1.9f);
             path.reset();
-            if(tone==ATTACK) {
+            if("focus".equals(key)||"rebound".equals(key)){
+                // Stacked pages announce draw effects at a glance.
+                RectF page=new RectF(x-r*.83f,y-r*.84f,x+r*.40f,y+r*.42f);
+                canvas.drawRoundRect(page,u*1.5f,u*1.5f,p);
+                page.offset(r*.38f,r*.35f);canvas.drawRoundRect(page,u*1.5f,u*1.5f,p);
+                canvas.drawLine(x+r*.12f,y-r*.08f,x+r*.12f,y+r*.53f,p);
+                canvas.drawLine(x-r*.16f,y+r*.22f,x+r*.40f,y+r*.22f,p);
+            }else if("cleave".equals(key)||"cascade".equals(key)||"ignite".equals(key)){
+                // Cleave's broad swept edge and cascade's repeated cuts stand
+                // apart from pierce's spear even in the compact hand.
+                int cuts="cascade".equals(key)?3:1;
+                for(int i=0;i<cuts;i++){
+                    float shift=(i-(cuts-1)*.5f)*r*.46f;
+                    path.reset();path.moveTo(x-r*.82f+shift,y+r*.83f);
+                    path.quadTo(x-r*.15f+shift,y-r*.38f,x+r*.88f+shift,y-r*.85f);
+                    path.quadTo(x+r*.38f+shift,y+r*.22f,x-r*.82f+shift,y+r*.83f);
+                    canvas.drawPath(path,p);
+                }
+                if("ignite".equals(key))canvas.drawArc(x-r*.99f,y-r*.99f,x+r*.99f,y+r*.99f,35,230,false,p);
+            }else if("mend".equals(key)){
+                canvas.drawCircle(x,y,r*.88f,p);
+                canvas.drawLine(x-r*.53f,y,x+r*.53f,y,p);
+                canvas.drawLine(x,y-r*.53f,x,y+r*.53f,p);
+            }else if("spark".equals(key)){
+                path.moveTo(x+r*.22f,y-r);path.lineTo(x-r*.68f,y+r*.09f);path.lineTo(x+r*.04f,y+r*.09f);
+                path.lineTo(x-r*.27f,y+r);path.lineTo(x+r*.79f,y-r*.20f);path.lineTo(x+r*.12f,y-r*.20f);
+                path.close();canvas.drawPath(path,p);
+            }else if(tone==ATTACK) {
                 // Slanted spearhead and two motion cuts, not a borrowed sprite.
                 path.moveTo(x+r*.85f,y-r*1.10f);
                 path.lineTo(x+r*.48f,y+r*.16f);

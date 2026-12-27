@@ -1358,22 +1358,37 @@ public class MainActivity extends Activity {
     }
 
     private void toolPicker() {
-        AlertDialog sheet=new AlertDialog.Builder(this).setTitle("学习工具")
-                .setNegativeButton("关闭",null).create();
+        android.app.Dialog sheet=new android.app.Dialog(this);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        sheet.setCanceledOnTouchOutside(true);
+        LinearLayout panel=column();
+        panel.setBackground(StudyUI.round(this,C_BG2,24,C_LINE));
+        panel.setPadding(dp(14),dp(14),dp(14),dp(12));
+
+        LinearLayout headline=horizontal();headline.setGravity(Gravity.CENTER_VERTICAL);
+        weighted(headline,StudyUI.text(this,"学习工具",22,C_FG,true));
+        headline.addView(StudyUI.pill(this,"快速入口",StudyUI.BLUE));
+        panel.addView(headline);
+        TextView note=text("查教材、练英语、探索数学图形",13,C_FG2,false);
+        note.setPadding(0,dp(5),0,dp(10));panel.addView(note);
+
         ScrollView scroller=new ScrollView(this);
-        scroller.setClipToPadding(false);
-        scroller.setPadding(dp(14),dp(7),dp(14),dp(7));
-        LinearLayout hub=column();
-        LinearLayout introduction=StudyUI.hero(this,StudyUI.BLUE);
-        introduction.addView(StudyUI.eyebrow(this,"学习工作台  /  快速入口",StudyUI.BLUE));
-        introduction.addView(text("查教材、练英语、探索数学图形",17,C_FG,true));
-        TextView note=text("选择工具继续。关闭后仍回到原来的学习页。",12.5f,C_FG2,false);
-        note.setPadding(0,dp(7),0,0);introduction.addView(note);
-        marginBottom(introduction,9);hub.addView(introduction);
-        hub.addView(buildToolList(sheet::dismiss));
+        scroller.setClipToPadding(false);scroller.setVerticalScrollBarEnabled(true);
+        LinearLayout hub=column();hub.addView(buildToolList(sheet::dismiss));
         scroller.addView(hub,new ScrollView.LayoutParams(-1,-2));
-        sheet.setView(scroller);
-        sheet.show();
+        panel.addView(scroller,new LinearLayout.LayoutParams(-1,0,1f));
+        TextView close=StudyUI.button(this,"关闭",C_BG3,C_FG);
+        close.setOnClickListener(v->sheet.dismiss());panel.addView(close,new LinearLayout.LayoutParams(-1,-2));
+
+        sheet.setContentView(panel);sheet.show();
+        Window window=sheet.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            android.util.DisplayMetrics dm=getResources().getDisplayMetrics();
+            int width=Math.min(dp(460),Math.max(dp(180),dm.widthPixels-dp(26)));
+            int height=Math.min(dp(620),Math.max(dp(180),dm.heightPixels-dp(96)));
+            window.setLayout(width,height);
+        }
     }
 
     private void openTool(int tool) {

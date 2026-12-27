@@ -73,10 +73,11 @@ public class BookView {
     private List<String> curPages = null;
     private String curBookId = "";
 
-    // PDF 渲染（只在切到原图时用）
-    private PdfRenderer renderer;
-    private PdfRenderer.Page pgObj;
-    private ParcelFileDescriptor pfd;
+    // Original PDF files are exact already-published project assets. Cache validation
+    // is serialized; each render owns and closes its own seekable descriptor/page.
+    private final Object pdfFileLock = new Object();
+    private final Map<String, String> verifiedPdfCache = new HashMap<>();
+    private long readerVersion = 0, renderingVersion = -1;
 
     private Dialog dlg;
     private TextView body;
@@ -84,7 +85,7 @@ public class BookView {
     private ImageView img;
     private ScrollView scroller;
     private ScrollView imageScroller;
-    private FrameLayout stage;
+    private FrameLayout stage, pdfState;
     private TextView modeBtn;
     private TextView sizeBtn, themeBtn;
     private boolean seekDragging;
@@ -104,71 +105,78 @@ public class BookView {
 
     /** 打开某本书某页（PDF 物理页，从 1 开始）。 */
     public void open(final String bookId, final String title, final int pdfPage) {
+        if (dlg != null) dismiss();
         this.curBookId = bookId;
+        final long version = ++readerVersion;
         seekDragging = false;
-        // 每本书从文字模式开始。不重置的话，上一本停在「原图」时
-        // imageMode 仍是 true，而 buildDialog 把 img 设成 GONE、
-        // 按钮写着「原图」—— 两处对不上，gotoPage 会走 renderPdf
-        // 去画一个隐藏的 ImageView，界面一片空白。
-        this.imageMode = false;
+        imageMode = false;
+        rendering = false;
+        renderingVersion = -1;
+        pendingRender = -1;
+        pageCount = pageNow = 0;
+        curPages = null;
 
         buildDialog(title);
+        final Dialog request = dlg;
         pageLabel.setText("正在打开…");
+        modeBtn.setEnabled(false);
+        sizeBtn.setEnabled(false);
+        themeBtn.setEnabled(false);
+        seekBar.setEnabled(false);
         dlg.show();
 
-        new Thread(new Runnable() {
-            public void run() {
-                String err = loadText(bookId);
-                final String fe = err;
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (fe != null) {
-                            pageLabel.setText(fe);
-                            return;
-                        }
-                        pageCount = curPages.size();
-                        if (pageCount <= 0) {
-                            pageLabel.setText("这本书没有内容");
-                            return;
-                        }
-                        seekBar.setMax(Math.max(0, pageCount - 1));
-                        gotoPage(pdfPage, false);
-                    }
-                });
-            }
-        }).start();
+        new Thread(() -> {
+            List<String> found = null;
+            String error = null;
+            try { found = loadText(bookId); }
+            catch (Exception e) { error = "文字载入失败：" + e.getClass().getSimpleName(); }
+            final List<String> pages = found;
+            final String failure = error;
+            ui.post(() -> {
+                if (!currentReader(request, version)) return;
+                if (failure != null || pages == null || pages.isEmpty()) {
+                    pageLabel.setText(failure == null ? "本书暂无文字目录" : failure);
+                    body.setText("无法载入教材文字。可关闭后重新打开。");
+                    return;
+                }
+                curPages = pages;
+                pageCount = pages.size();
+                seekBar.setMax(Math.max(0, pageCount - 1));
+                modeBtn.setEnabled(true);
+                sizeBtn.setEnabled(true);
+                themeBtn.setEnabled(true);
+                seekBar.setEnabled(true);
+                gotoPage(pdfPage, false);
+            });
+        }, "book-text").start();
     }
 
     private SeekBar seekBar;
 
+    private boolean currentReader(Dialog request, long version) {
+        return dlg == request && request != null && request.isShowing() && readerVersion == version;
+    }
+
     // ── 载入文字 ────────────────────────────────────────────
-    private String loadText(String id) {
-        List<String> cached = textCache.get(id);
-        if (cached != null) {
-            curPages = cached;
-            return null;
+    private List<String> loadText(String id) throws Exception {
+        synchronized (textCache) {
+            List<String> cached = textCache.get(id);
+            if (cached != null) return cached;
         }
-        try {
-            InputStream in = act.getAssets().open("text/" + id + ".json");
-            byte[] buf = new byte[64 * 1024];
-            StringBuilder sb = new StringBuilder();
+        // Decode UTF-8 continuously: a 64 KiB byte boundary may split one Chinese glyph.
+        StringBuilder sb = new StringBuilder();
+        try (java.io.Reader reader = new java.io.InputStreamReader(
+                act.getAssets().open("text/" + id + ".json"), java.nio.charset.StandardCharsets.UTF_8)) {
+            char[] buf = new char[8192];
             int n;
-            while ((n = in.read(buf)) > 0) {
-                sb.append(new String(buf, 0, n, "UTF-8"));
-            }
-            in.close();
-            JSONObject o = new JSONObject(sb.toString());
-            JSONArray arr = o.getJSONArray("pages");
-            List<String> list = new ArrayList<>(arr.length());
-            for (int i = 0; i < arr.length(); i++) {
-                list.add(arr.getJSONObject(i).optString("t", ""));
-            }
-            textCache.put(id, list);
-            curPages = list;
-            return null;
-        } catch (Exception e) {
-            return "文字载入失败：" + e.getClass().getSimpleName();
+            while ((n = reader.read(buf)) > 0) sb.append(buf, 0, n);
         }
+        JSONArray arr = new JSONObject(sb.toString()).getJSONArray("pages");
+        List<String> list = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) list.add(arr.getJSONObject(i).optString("t", ""));
+        List<String> immutable = java.util.Collections.unmodifiableList(list);
+        synchronized (textCache) { textCache.put(id, immutable); }
+        return immutable;
     }
 
     // ── 界面 ───────────────────────────────────────────────
@@ -242,6 +250,12 @@ public class BookView {
         stage.addView(imageScroller, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // Never leave a white/black empty reader with just a failed page label.
+        pdfState = new FrameLayout(act);
+        pdfState.setBackgroundColor(C_BG);
+        pdfState.setVisibility(View.GONE);
+        stage.addView(pdfState, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(stage);
 
         // 底部
@@ -290,8 +304,11 @@ public class BookView {
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT);
         }
-        dlg.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
-            public void onDismiss(android.content.DialogInterface d) { close(); }
+        final Dialog readerDialog = dlg;
+        dlg.setOnDismissListener(d -> {
+            if (dlg != readerDialog) return;
+            close();
+            dlg = null;
         });
     }
 
@@ -354,6 +371,7 @@ public class BookView {
     }
 
     private void switchMode() {
+        if (pageCount <= 0) return;
         imageMode = !imageMode;
         modeBtn.setText(imageMode ? "看文字" : "看原图");
         sizeBtn.setVisibility(imageMode ? View.GONE : View.VISIBLE);
@@ -364,6 +382,8 @@ public class BookView {
             renderPdf(pageNow);
         } else {
             imageScroller.setVisibility(View.GONE);
+            pdfState.setVisibility(View.GONE);
+            pendingRender = -1;
             scroller.setVisibility(View.VISIBLE);
             showText(pageNow);
         }
@@ -421,202 +441,302 @@ public class BookView {
     }
 
     private void renderPdf(final int page) {
+        if (!imageMode || dlg == null || page < 1 || page > pageCount) return;
         pageLabel.setText(pageText(page) + " · 正在加载原图");
-        img.setImageDrawable(null);
-        if (rendering) { pendingRender = page; return; }
+        pageLabel.setContentDescription(pageText(page) + "，正在加载原图，点按跳页");
+        releaseBitmap();
+        showPdfState("正在准备原图", "优先读取已打包或缓存的原始页面；旧版可能需要首次联网。", true);
+        final long version = readerVersion;
+        final Dialog request = dlg;
+        if (rendering && renderingVersion == version) {
+            pendingRender = page;
+            return;
+        }
         rendering = true;
-        final Dialog requestDialog = dlg;
-        new Thread(new Runnable() {
-            public void run() {
-                Bitmap out = null;
-                String err = null;
-                try {
-                    ensureRenderer();
-                    synchronized (BookView.this) {
-                        if (pgObj != null) { pgObj.close(); pgObj = null; }
-                        pgObj = renderer.openPage(Math.max(0, page - 1));
-                        int w = act.getResources().getDisplayMetrics().widthPixels;
-                        float scale = w / (float) pgObj.getWidth();
-                        int h = Math.max(1, Math.round(pgObj.getHeight() * scale));
-                        out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                        out.eraseColor(Color.WHITE);
-                        Matrix transform = new Matrix();
-                        transform.setScale(scale, scale);
-                        pgObj.render(out, new Rect(0, 0, w, h), transform,
-                                PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                    }
-                } catch (Exception e) {
-                    err = e.getClass().getSimpleName();
+        renderingVersion = version;
+        final String bookId = curBookId;
+        final int displayWidth = Math.max(1, Math.min(1600, act.getResources().getDisplayMetrics().widthPixels));
+
+        new Thread(() -> {
+            Bitmap out = null;
+            String error = null;
+            try {
+                File file = ensureLocalPdf(bookId);
+                out = renderOriginalPage(file, page, displayWidth);
+            } catch (PdfFailure e) {
+                error = e.getMessage();
+            } catch (Exception | OutOfMemoryError e) {
+                error = "原图渲染失败（" + e.getClass().getSimpleName() + "）。可重试或返回文字。";
+            }
+            final Bitmap result = out;
+            final String failure = error;
+            ui.post(() -> {
+                if (!currentReader(request, version)) {
+                    if (result != null && !result.isRecycled()) result.recycle();
+                    return;
                 }
-                final Bitmap fb = out;
-                final String fe = err;
-                ui.post(new Runnable() {
-                    public void run() {
-                        rendering = false;
-                        if (dlg != requestDialog || !imageMode) {
-                            if (fb != null) fb.recycle();
-                            pendingRender = -1;
-                            return;
-                        }
-                        if (page == pageNow) {
-                            if (fe != null) {
-                                pageLabel.setText(pageText(page) + " · 无法显示原图");
-                            } else if (fb != null) {
-                                Bitmap old = bmp;
-                                bmp = fb;
-                                img.setImageBitmap(fb);
-                                img.setContentDescription(pageText(page) + "原图");
-                                if (old != null && !old.isRecycled()) old.recycle();
-                                pageLabel.setText(pageText(page) + " · 原图");
-                            }
-                        } else if (fb != null) {
-                            fb.recycle();
-                        }
-                        int queued = pendingRender;
-                        pendingRender = -1;
-                        if (queued > 0 && queued != page) renderPdf(queued);
-
+                if (renderingVersion == version) { rendering = false; renderingVersion = -1; }
+                if (!imageMode) {
+                    if (result != null && !result.isRecycled()) result.recycle();
+                    pendingRender = -1;
+                    return;
+                }
+                if (page == pageNow) {
+                    if (failure != null || result == null) {
+                        if (result != null && !result.isRecycled()) result.recycle();
+                        pageLabel.setText(pageText(page) + " · 无法显示原图");
+                        pageLabel.setContentDescription(pageText(page) + "，无法显示原图，点按跳页");
+                        showPdfState("此页原图未能显示",
+                                failure == null ? "没有获得有效页面。可以返回文字或重试。" : failure, false);
+                    } else {
+                        releaseBitmap();
+                        bmp = result;
+                        img.setImageBitmap(result);
+                        img.setContentDescription(pageText(page) + "原图");
+                        pageLabel.setText(pageText(page) + " · 原图");
+                        pageLabel.setContentDescription(pageText(page) + "，原图，点按跳页");
+                        pdfState.setVisibility(View.GONE);
                     }
-                });
-            }
-        }).start();
+                } else if (result != null && !result.isRecycled()) result.recycle();
+                int queued = pendingRender;
+                pendingRender = -1;
+                if (queued > 0 && (queued != page || failure != null)) renderPdf(queued);
+            });
+        }, "book-pdf").start();
     }
 
-    private void ensureRenderer() throws Exception {
-        if (renderer != null) return;
-        File cache = new File(act.getCacheDir(), "books");
-        if (!cache.exists()) cache.mkdirs();
-        File f = new File(cache, curBookId + ".pdf");
-        // 不能只看"文件存在且非空"。
-        // 2026-10-28 审计：Cloudflare Pages 对不存在的路径返回
-        // HTTP 200 + index.html（1108 字节 text/html），不是 404。
-        // fetchBook() 只判 code != 200，于是那个 HTML 被当成 PDF 落盘，
-        // 之后 PdfRenderer 必然抛 IOException；而 ensureRenderer 又因为
-        // f.length() == 1108 > 0 永远跳过重新下载 —— 除非用户手动清缓存，
-        // 这本教材的「原图」永久坏掉。
-        if (!looksLikePdf(f)) {
-            if (f.exists()) f.delete();
-            // 三本教材 PDF 共 11.7 MB，占安装包 60%。为了不顶到
-            // Cloudflare 两条 25 MiB 单文件上限（Pages 和 Workers
-            // Static Assets 都是 25 MiB，实测文档确认），改成按需下载：
-            // 装包时只带代码，第一次点「原图」再从 dl 域名拉这一本。
-            if (!fetchBook(f)) {
-                throw new java.io.FileNotFoundException(
-                        "教材尚未下载，请连网后重试");
-            }
+    private void showPdfState(String title, String detail, boolean loading) {
+        if (pdfState == null) return;
+        pdfState.removeAllViews();
+        pdfState.setVisibility(View.VISIBLE);
+        LinearLayout card = StudyUI.hero(act, loading ? C_PURPLE : StudyUI.AMBER);
+        card.addView(StudyUI.eyebrow(act, "教材 · 原始页面", loading ? C_PURPLE : StudyUI.AMBER));
+        card.addView(StudyUI.text(act, title, 22, C_FG, true));
+        TextView message = StudyUI.text(act, detail, 14, C_FG2, false);
+        message.setPadding(0, dp(8), 0, dp(12));
+        message.setLineSpacing(dp(4), 1f);
+        card.addView(message);
+        if (loading) {
+            android.widget.ProgressBar bar = StudyUI.progress(act);
+            bar.setIndeterminate(true);
+            StudyUI.addProgress(card, bar);
+        } else {
+            TextView retry = StudyUI.primary(act, "重试原图");
+            retry.setOnClickListener(v -> renderPdf(pageNow));
+            card.addView(retry);
         }
+        TextView text = StudyUI.button(act, "返回文字", C_BG3, C_FG);
+        text.setOnClickListener(v -> { if (imageMode) switchMode(); });
+        LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        action.topMargin = dp(8);
+        card.addView(text, action);
+        FrameLayout.LayoutParams panel = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        panel.setMargins(dp(18), dp(16), dp(18), dp(16));
+        pdfState.addView(card, panel);
+    }
+
+    /** One seekable descriptor per worker, never held while the UI thread closes the reader. */
+    private Bitmap renderOriginalPage(File file, int page, int targetWidth) throws Exception {
+        ParcelFileDescriptor descriptor = null;
+        PdfRenderer localRenderer = null;
+        PdfRenderer.Page original = null;
+        Bitmap bitmap = null;
+        boolean success = false;
         try {
-            pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
-            renderer = new PdfRenderer(pfd);
-        } catch (Exception e) {
-            // 打不开就说明这份缓存是坏的（多半是上面那类 HTML 假包，
-            // 或下载被截断）。立刻删掉，否则下次还会拿它初始化失败。
-            if (pfd != null) {
-                try { pfd.close(); } catch (Exception ignored) { }
-                pfd = null;
-            }
-            try { f.delete(); } catch (Exception ignored) { }
-            throw e;
+            descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+            localRenderer = new PdfRenderer(descriptor);
+            descriptor = null; // PdfRenderer owns this descriptor once construction succeeds.
+            if (page < 1 || page > localRenderer.getPageCount())
+                throw new PdfFailure("原图页码不在教材范围内。");
+            original = localRenderer.openPage(page - 1);
+            int pw = original.getWidth(), ph = original.getHeight();
+            if (pw <= 0 || ph <= 0) throw new PdfFailure("原图页面尺寸无效。");
+            float scale = Math.min(targetWidth / (float) pw, 2800f / ph);
+            int w = Math.max(1, Math.round(pw * scale)), h = Math.max(1, Math.round(ph * scale));
+            bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            bitmap.eraseColor(Color.WHITE);
+            Matrix transform = new Matrix();
+            transform.setScale(scale, scale);
+            original.render(bitmap, new Rect(0, 0, w, h), transform,
+                    PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            success = true;
+            return bitmap;
+        } finally {
+            if (!success && bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
+            if (original != null) try { original.close(); } catch (Exception ignored) {}
+            if (localRenderer != null) try { localRenderer.close(); } catch (Exception ignored) {}
+            if (descriptor != null) try { descriptor.close(); } catch (Exception ignored) {}
         }
     }
 
-    /** 是不是一份真 PDF：%PDF- 魔数 + 至少 1 KB。 */
+    /** Known package bytes already present in the published user repository; the
+     * build verifies the same files, and a stale remote cache cannot shadow them. */
+    private static String expectedPdfSha(String id) {
+        if ("comp_book".equals(id)) return "a4898347b613f724abbb08f2bd8b693584ab0e68fd779eae686400178b55e1d0";
+        if ("eng_book".equals(id)) return "933a1a936c534f64cc39c8d8fdb500fc9b55b6a6247248088e03480c27d1f625";
+        if ("math_book".equals(id)) return "f6fec72c474f6cb6721a948938bd65cfc129c2d9947057c642de23322c57314f";
+        return null;
+    }
+
+    private static long expectedPdfBytes(String id) {
+        if ("comp_book".equals(id)) return 5530817L;
+        if ("eng_book".equals(id)) return 2001028L;
+        if ("math_book".equals(id)) return 4786059L;
+        return -1L;
+    }
+
+    private static final class PdfFailure extends java.io.IOException {
+        PdfFailure(String message) { super(message); }
+    }
+
+    private File ensureLocalPdf(String id) throws Exception {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,48}"))
+            throw new PdfFailure("教材标识无效，未读取任何文件。");
+        synchronized (pdfFileLock) {
+            File cache = new File(act.getCacheDir(), "books");
+            if (!cache.isDirectory() && !cache.mkdirs())
+                throw new PdfFailure("无法建立教材缓存，请检查本机可用存储空间。");
+            File dst = new File(cache, id + ".pdf");
+            File temporary = new File(cache, id + ".pdf.part");
+            if (matchesBook(dst, id)) return dst;
+            // The installed app is the preferred source. Copy as a stream because
+            // compressed ZIP assets do not reliably provide seekable descriptors.
+            InputStream local = null;
+            try { local = act.getAssets().open("books/" + id + ".pdf"); }
+            catch (java.io.IOException absent) { /* legacy APK: keep online fallback */ }
+            long expected = expectedPdfBytes(id);
+            long limit = expected > 0 ? expected : 64L * 1024L * 1024L;
+            if (local != null) {
+                try {
+                    copyTo(local, temporary, limit);
+                    if (!matchesBook(temporary, id))
+                        throw new PdfFailure("安装包中的教材原图校验失败。请检查应用安装包。");
+                    replaceCache(temporary, dst, id);
+                    return dst;
+                } catch (PdfFailure e) {
+                    temporary.delete();
+                    throw e;
+                } catch (Exception e) {
+                    temporary.delete();
+                    throw new PdfFailure("无法读取本地原图，请检查存储空间后重试。");
+                }
+            }
+            if (fetchBook(id, temporary, limit) && matchesBook(temporary, id)) {
+                replaceCache(temporary, dst, id);
+                return dst;
+            }
+            temporary.delete();
+            throw new PdfFailure("当前安装包没有可用的原图缓存。旧版需首次联网下载；可返回已保存的教材文字，或联网后重试。");
+        }
+    }
+
+    private void replaceCache(File temporary, File dst, String id) throws Exception {
+        // Replace only the known app-private cache file after validating the full new bytes.
+        verifiedPdfCache.remove(dst.getAbsolutePath());
+        if (dst.exists() && !dst.delete()) {
+            temporary.delete();
+            throw new PdfFailure("无法更新原图缓存，请重试。");
+        }
+        if (!temporary.renameTo(dst)) {
+            temporary.delete();
+            throw new PdfFailure("无法完成原图缓存保存，请检查存储空间。");
+        }
+        verifiedPdfCache.put(dst.getAbsolutePath(), cacheStamp(dst, id));
+    }
+
+    private static String cacheStamp(File file, String id) {
+        return id + ":" + file.length() + ":" + file.lastModified();
+    }
+
+    private boolean matchesBook(File file, String id) {
+        if (!looksLikePdf(file)) return false;
+        String expected = expectedPdfSha(id);
+        if (expected == null) return true;
+        if (file.length() != expectedPdfBytes(id)) return false;
+        boolean memoize = file.getName().endsWith(".pdf");
+        String verified = memoize ? verifiedPdfCache.get(file.getAbsolutePath()) : null;
+        if (cacheStamp(file, id).equals(verified)) return true;
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] bytes = new byte[65536];
+            int count;
+            while ((count = in.read(bytes)) > 0) digest.update(bytes, 0, count);
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : digest.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+            if (!expected.equals(hex.toString())) return false;
+            if (memoize) verifiedPdfCache.put(file.getAbsolutePath(), cacheStamp(file, id));
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+
+    /** A valid PDF has the signature plus a plausible complete file length. */
     private static boolean looksLikePdf(File f) {
-        if (f == null || !f.exists() || f.length() < 1024) return false;
-        java.io.FileInputStream in = null;
-        try {
-            in = new java.io.FileInputStream(f);
+        if (f == null || !f.isFile() || f.length() < 1024) return false;
+        try (InputStream in = new java.io.FileInputStream(f)) {
             byte[] h = new byte[5];
-            int n = in.read(h);
-            return n == 5 && h[0] == 0x25 && h[1] == 0x50
-                    && h[2] == 0x44 && h[3] == 0x46 && h[4] == 0x2D;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            try { if (in != null) in.close(); } catch (Exception ignored) { }
-        }
+            int at = 0, n;
+            while (at < h.length && (n = in.read(h, at, h.length - at)) > 0) at += n;
+            return at == 5 && h[0] == 0x25 && h[1] == 0x50 && h[2] == 0x44
+                    && h[3] == 0x46 && h[4] == 0x2D;
+        } catch (Exception e) { return false; }
     }
 
-    /**
-     * 下载一本教材到缓存。成功返回 true。
-     *
-     * 顺序：先看安装包里有没有（老版本兼容 + 离线可用），
-     * 没有再走 Update.BOOK_BASE（Cloudflare Pages 上的 app 域名）拉。
-     * 下载写 .part 再 rename —— 中途断网不会留下半份文件，
-     * 否则下次 PdfRenderer 打开会直接崩。
-     */
-    private boolean fetchBook(File dst) {
-        // ① 安装包里带的话直接用（有人覆盖安装旧包时仍能离线看）
+    /** Compatibility for older packages without bundled PDFs. No personal inputs or
+     * credentials are sent; exact known originals still must pass PDF/SHA validation. */
+    private boolean fetchBook(String id, File temporary, long limit) {
+        HttpURLConnection connection = null;
         try {
-            InputStream in = act.getAssets().open("books/" + curBookId + ".pdf");
-            copyTo(in, dst);
-            return true;
-        } catch (Exception notInApk) {
-            // 正常情况：新版本安装包里已经没有 PDF 了
-        }
-
-        // ② 从更新通道下载
-        File tmp = new File(dst.getAbsolutePath() + ".part");
-        HttpURLConnection c = null;
-        try {
-            URL u = new URL(Update.BOOK_BASE + curBookId + ".pdf");
-            c = (HttpURLConnection) u.openConnection();
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(60000);
-            c.setInstanceFollowRedirects(true);
-            int code = c.getResponseCode();
-            if (code != 200) return false;
-            copyTo(c.getInputStream(), tmp);
-            // 长度对得上 + 真的是 PDF，才算下载成功。
-            // Pages 对缺失文件回的是 200 + index.html，不校验内容的话
-            // 那个 HTML 会被当教材存下来，而且因为有 .part 中转，
-            // rename 之后看起来"下载成功了"，坏得很隐蔽。
-            int expect = c.getContentLength();
-            if ((expect > 0 && tmp.length() != expect) || !looksLikePdf(tmp)) {
-                tmp.delete();
-                return false;
-            }
-            if (!tmp.renameTo(dst)) {
-                tmp.delete();
-                return false;
-            }
-            return true;
-        } catch (Exception e) {
-            tmp.delete();
-            return false;
-        } finally {
-            if (c != null) c.disconnect();
-        }
+            URL url = new URL(Update.BOOK_BASE + id + ".pdf");
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(60000);
+            connection.setInstanceFollowRedirects(true);
+            if (connection.getResponseCode() != 200) return false;
+            int expect = connection.getContentLength();
+            if (expect > limit) return false;
+            copyTo(connection.getInputStream(), temporary, limit);
+            return (expect <= 0 || temporary.length() == expect) && looksLikePdf(temporary);
+        } catch (Exception e) { return false; }
+        finally { if (connection != null) connection.disconnect(); }
     }
 
-    private static void copyTo(InputStream in, File dst) throws Exception {
-        OutputStream o = new FileOutputStream(dst);
-        try {
-            byte[] b = new byte[64 * 1024];
+    private static void copyTo(InputStream input, File dst, long limit) throws Exception {
+        try (InputStream in = input; OutputStream out = new FileOutputStream(dst)) {
+            byte[] bytes = new byte[65536];
             int n;
-            while ((n = in.read(b)) > 0) o.write(b, 0, n);
-        } finally {
-            try { o.close(); } catch (Exception ignored) { }
-            try { in.close(); } catch (Exception ignored) { }
+            long total = 0;
+            while ((n = in.read(bytes)) > 0) {
+                total += n;
+                if (total > limit) throw new PdfFailure("原图文件大小超出预期。");
+                out.write(bytes, 0, n);
+            }
         }
     }
 
-    private void close() {
-        try {
-            synchronized (this) {
-                if (pgObj != null) { pgObj.close(); pgObj = null; }
-                if (renderer != null) { renderer.close(); renderer = null; }
-                if (pfd != null) { pfd.close(); pfd = null; }
-            }
-        } catch (Exception ignored) {
-        }
+    private void releaseBitmap() {
+        if (img != null) img.setImageDrawable(null);
         if (bmp != null && !bmp.isRecycled()) bmp.recycle();
         bmp = null;
     }
 
+    private void close() {
+        // Cancel UI publication, not the already-running worker. The worker closes
+        // its own PDF resources and drops any late bitmap when its epoch is stale.
+        readerVersion++;
+        rendering = false;
+        renderingVersion = -1;
+        pendingRender = -1;
+        imageMode = false;
+        releaseBitmap();
+    }
+
     private void dismiss() {
-        if (dlg != null && dlg.isShowing()) dlg.dismiss();
-        dlg = null;
+        Dialog current = dlg;
+        if (current == null) return;
+        if (current.isShowing()) current.dismiss();
+        if (dlg == current) { close(); dlg = null; }
     }
 
     private int dp(float v) {

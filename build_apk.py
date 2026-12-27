@@ -13,6 +13,7 @@
 用法：python build_apk.py
 输出：build/zhuansheng-v1.0.0.apk
 """
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import zipfile
 from datetime import datetime
+from pathlib import Path
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -96,6 +98,14 @@ PROJ = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(PROJ, "src")
 RES = os.path.join(PROJ, "res")
 ASSETS = os.path.join(PROJ, "assets")
+# The published, tracked repository PDFs are the only allowed native book input.
+# This remains anchored to the real checkout when preview.PROJ becomes scratch.
+BOOK_SOURCE_DIR = Path(PROJ) / "pages" / "books"
+BOOK_ASSETS = {
+    "comp_book.pdf": (5530817, "a4898347b613f724abbb08f2bd8b693584ab0e68fd779eae686400178b55e1d0"),
+    "eng_book.pdf": (2001028, "933a1a936c534f64cc39c8d8fdb500fc9b55b6a6247248088e03480c27d1f625"),
+    "math_book.pdf": (4786059, "f6fec72c474f6cb6721a948938bd65cfc129c2d9947057c642de23322c57314f"),
+}
 MANIFEST = os.path.join(PROJ, "AndroidManifest.xml")
 BUILD = os.path.join(PROJ, "build")
 
@@ -341,6 +351,33 @@ def check_ziwei_assets():
     print("\n▶ 紫微斗数：%d 个文件，%.0f KB" % (len(ZIWEI_ASSETS), total / 1024.0))
 
 
+def _book_bytes(name, path):
+    """Validate exact already-published PDF streams, not a mutable local cache."""
+    size, sha = BOOK_ASSETS[name]
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        raise ValueError("固定教材文件缺失或大小不匹配：" + name)
+    data = path.read_bytes()
+    if not data.startswith(b"%PDF-") or hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError("固定教材 PDF 内容与公开源不一致：" + name)
+    return data
+
+
+def published_book_assets():
+    """Map exact public pages/books sources to native APK asset names; fail closed."""
+    source = Path(BOOK_SOURCE_DIR)
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("缺少公开教材目录 pages/books")
+    root = source.resolve()
+    result = {}
+    for name in BOOK_ASSETS:
+        path = source / name
+        if path.resolve().parent != root:
+            raise ValueError("教材源路径越界：" + name)
+        _book_bytes(name, path)
+        result["assets/books/" + name] = path
+    return result
+
+
 def zip_add(z, fp, arcname):
     """按扩展名决定压缩级别。媒体文件直接 store。"""
     ext = os.path.splitext(fp)[1].lower()
@@ -513,6 +550,12 @@ def main(*, stream_atlas=False):
     # 放这里校验是为了让缺文件在打包前就报错，而不是等用户装上发现没这个功能。
     check_math_assets()
     check_ziwei_assets()
+    try:
+        books = published_book_assets()
+    except (OSError, ValueError) as error:
+        raise SystemExit("教材离线打包检查失败：" + str(error)) from None
+    print("\n▶ 公开离线教材：%d 个固定 PDF，%d 字节" %
+          (len(books), sum(size for size, _ in BOOK_ASSETS.values())))
 
     # ── 5. 把 dex + assets 塞进 APK ─────────────────────
     print("\n▶ 把 classes.dex 与 assets 写入 APK")
@@ -535,9 +578,23 @@ def main(*, stream_atlas=False):
                     rel = os.path.relpath(fp, assets_dir).replace("\\", "/")
                     if prefix == "assets/atlas/" and atlas_mode == "lite" and rel.startswith(ATLAS_LITE_SKIP):
                         continue
+                    # Keep the existing canonical native books metadata; never silently
+                    # package local PDF caches, practice PDFs, or other files beside it.
+                    if (prefix == "assets/" and
+                            (rel.casefold() == "books" or rel.casefold().startswith("books/"))
+                            and rel != "books/books.json"):
+                        continue
                     zip_add(z, fp, prefix + rel)
                     n_asset += 1
-        print("  classes.dex + %d 个 asset" % n_asset)
+        for arcname, path in books.items():
+            if arcname in z.namelist():
+                raise SystemExit("教材 APK 条目重复：" + arcname)
+            # Re-read and re-verify the actual bytes at the write boundary.
+            # PDF streams are already compressed; STORED also permits AssetManager.openFd.
+            data = _book_bytes(path.name, path)
+            z.writestr(arcname, data, compress_type=zipfile.ZIP_STORED)
+            n_asset += 1
+        print("  classes.dex + %d 个 asset（含离线教材）" % n_asset)
     print("  写入完成")
 
     # ── 6. 对齐 ─────────────────────────────────────────

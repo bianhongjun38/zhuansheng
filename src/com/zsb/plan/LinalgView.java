@@ -61,7 +61,7 @@ public class LinalgView extends LinearLayout {
         this.act = a;
         setOrientation(VERTICAL);
         setBackgroundColor(C_BG);
-        setPadding(dp(14), dp(14), dp(14), dp(14));
+        setPadding(dp(12),dp(10),dp(12),dp(14));
         build();
     }
 
@@ -71,23 +71,17 @@ public class LinalgView extends LinearLayout {
     }
 
     private void build() {
-        LinearLayout intro=StudyUI.hero(act,C_BLUE);
-        intro.addView(StudyUI.eyebrow(act,"矩阵实验室  /  LINEAR",C_BLUE));
-        intro.addView(StudyUI.text(act,"2 × 2 矩阵",24,C_FG,true));
-        TextView sub=StudyUI.text(act,"改矩阵，看平面怎么被拉扯。金色虚线是真实特征方向：沿它的向量只改变长度或反向。",13,C_FG2,false);
-        sub.setPadding(0,dp(5),0,0);intro.addView(sub);
-        addSection(intro);
-
+        // Keep the editable matrix and resulting graph together above the fold.
         addSection(buildMatrixBox());
 
         LinearLayout graph=StudyUI.hero(act,C_BLUE);
-        graph.setPadding(dp(13),dp(13),dp(13),dp(13));
+        graph.setPadding(dp(11),dp(10),dp(11),dp(11));
         graph.addView(StudyUI.eyebrow(act,"可视化 / 实际矩阵变换",C_BLUE));
-        TextView graphGuide=StudyUI.text(act,"灰网：原平面 · 蓝网：变换后",12,C_FG2,false);
-        graphGuide.setPadding(0,dp(5),0,dp(8));graph.addView(graphGuide);
+        TextView graphGuide=StudyUI.text(act,"灰：原平面 · 蓝：变换后 · 金虚线：特征方向",12,C_FG2,false);
+        graphGuide.setPadding(0,dp(4),0,dp(6));graph.addView(graphGuide);
         canvas=new MatCanvas(act);canvas.setBackground(StudyUI.round(act,C_BG,13,StudyUI.LINE));
         canvas.setClipToOutline(true);canvas.setContentDescription("矩阵坐标变换图");
-        graph.addView(canvas,new LinearLayout.LayoutParams(-1,dp(286)));
+        graph.addView(canvas,new LinearLayout.LayoutParams(-1,dp(238)));
         graph.addView(StudyUI.eyebrow(act,"预设 · 点按即可观察变换",StudyUI.LAVENDER));
         graph.addView(buildPresets());addSection(graph);
 
@@ -107,15 +101,22 @@ public class LinalgView extends LinearLayout {
 
     private void addSection(View v){
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.bottomMargin=dp(12);addView(v,lp);
+        lp.bottomMargin=dp(8);addView(v,lp);
     }
 
     /** 2×2 输入框，按矩阵的样子摆（两行两列 + 括号）。 */
     private View buildMatrixBox() {
         LinearLayout wrap=StudyUI.hero(act,C_TEAL);
-        wrap.addView(StudyUI.eyebrow(act,"编辑系数 · A",C_TEAL));
+        wrap.setPadding(dp(12),dp(10),dp(12),dp(10));
+        LinearLayout heading=new LinearLayout(act);heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=StudyUI.text(act,"2 × 2 矩阵",20,C_FG,true);
+        heading.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        heading.addView(StudyUI.pill(act,"编辑系数 · A",C_TEAL));
+        wrap.addView(heading);
+        float widthDp=getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density;
+        boolean compact=widthDp>=340&&getResources().getConfiguration().fontScale<=1.2f;
         LinearLayout matrixRow=new LinearLayout(act);
-        matrixRow.setGravity(Gravity.CENTER);matrixRow.setPadding(0,dp(10),0,dp(10));
+        matrixRow.setGravity(Gravity.CENTER);matrixRow.setPadding(0,dp(7),0,dp(3));
         wrap.addView(matrixRow);
         TextView lb=new TextView(act);
         lb.setText("A =");
@@ -156,7 +157,7 @@ public class LinalgView extends LinearLayout {
                 e.setContentDescription("第 " + (r + 1) + " 行，第 " + (c + 1) + " 列");
                 e.setBackground(StudyUI.field(act));
                 e.setPadding(dp(4), dp(5), dp(4), dp(5));
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(60),ViewGroup.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(compact?56:60),ViewGroup.LayoutParams.WRAP_CONTENT);
                 lp.leftMargin = dp(3);
                 lp.rightMargin = dp(3);
                 e.setLayoutParams(lp);
@@ -170,27 +171,34 @@ public class LinalgView extends LinearLayout {
 
         TextView go=StudyUI.button(act,"变换",C_TEAL,C_BG);
         go.setTextSize(15);
-        go.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(compact?-2:-1,-2);
+        if(compact)actionLp.leftMargin=dp(10);else actionLp.topMargin=dp(5);
+        go.setLayoutParams(actionLp);
         go.setOnClickListener(v -> {
             readInputs();
             hideIme();
             refresh(true);
         });
-        wrap.addView(go);
+        if(compact)matrixRow.addView(go);else wrap.addView(go);
 
         return wrap;
     }
 
-    /** 画一个高的方括号 —— 用 TextView 拼，不借助图片资源。 */
-    private View bracket(boolean left) {
-        TextView t = new TextView(act);
-        t.setText(left ? "[" : "]");
-        t.setTextSize(30);
-        t.setTextColor(C_FG3);
-        t.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, 0, 0, 0);
-        return t;
+    /** Draw real brackets spanning both editable rows, not a short single text glyph. */
+    private View bracket(boolean left){
+        View v=new View(act){
+            private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c){
+                float x=left?dp(2):getWidth()-dp(2),other=left?getWidth()-dp(1):dp(1);
+                float top=dp(2),bottom=getHeight()-dp(2);
+                ink.setColor(C_FG3);ink.setStrokeWidth(dp(1));ink.setStrokeCap(Paint.Cap.ROUND);
+                c.drawLine(x,top,x,bottom,ink);
+                c.drawLine(x,top,other,top,ink);c.drawLine(x,bottom,other,bottom,ink);
+            }
+        };
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(10),dp(92)));
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
     }
 
     private View buildPresets() {

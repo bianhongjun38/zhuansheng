@@ -114,6 +114,15 @@ def preview_runner(scratch):
     return run
 
 
+def preview_asset_ignore(directory, names):
+    ignored = set(shutil.ignore_patterns("atlas")(directory, names))
+    # Preserve the tracked catalog metadata; the published PDF bundle is added
+    # by the same production mapping, not copied from a local asset cache.
+    if Path(directory).resolve() == (PROJECT / "assets" / "books").resolve():
+        ignored.update(name for name in names if name != "books.json")
+    return ignored
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--atlas-dist", type=Path, default=Path(build.ATLAS_SRC))
@@ -130,6 +139,8 @@ def main():
         build.SRC = str(scratch / "src")
         build.RES = str(PROJECT / "res")
         build.ASSETS = str(scratch / "assets")
+        # Preview is the same native book bundle as production, from the real checkout.
+        build.BOOK_SOURCE_DIR = PROJECT / "pages" / "books"
         build.MANIFEST = str(scratch / "AndroidManifest.xml")
         build.BUILD = str(scratch / "build")
         build.VERSION_FILE = str(scratch / "version.json")
@@ -140,7 +151,7 @@ def main():
 
         preview_sources(Path(build.SRC))
         preview_manifest(build.MANIFEST)
-        shutil.copytree(PROJECT / "assets", build.ASSETS, ignore=shutil.ignore_patterns("atlas"))
+        shutil.copytree(PROJECT / "assets", build.ASSETS, ignore=preview_asset_ignore)
         shutil.copy2(PROJECT / "version.json", build.VERSION_FILE)
         build.run = preview_runner(scratch)
         sys.argv = [sys.argv[0], "--debug"] + ([] if args.without_atlas else ["--atlas"])

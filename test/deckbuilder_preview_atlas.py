@@ -22,6 +22,17 @@ BASELINE_SIZE = 486_674_165
 BASELINE_SHA = "9ce65d750f562186342dce4d3f229146f8f62f43ef8baf8a77bc576c881b6a6c"
 ATLAS_INVENTORY_SHA = "1579882e784e5c234ea3c65838862b95bac387829a79bdac42330359daae355d"
 PREVIEW_PACKAGE = "com.zsb.plan.preview"
+# Canonical pages/books files are already tracked and publicly distributed by
+# this repository. Add exactly these three, not the old extra practice PDFs,
+# any filesystem library, or any new external source.
+OFFLINE_BOOKS = {
+    "assets/books/comp_book.pdf": ("pages/books/comp_book.pdf", 5_530_817,
+        "a4898347b613f724abbb08f2bd8b693584ab0e68fd779eae686400178b55e1d0"),
+    "assets/books/eng_book.pdf": ("pages/books/eng_book.pdf", 2_001_028,
+        "933a1a936c534f64cc39c8d8fdb500fc9b55b6a6247248088e03480c27d1f625"),
+    "assets/books/math_book.pdf": ("pages/books/math_book.pdf", 4_786_059,
+        "f6fec72c474f6cb6721a948938bd65cfc129c2d9947057c642de23322c57314f"),
+}
 require = verified.require
 
 
@@ -120,15 +131,32 @@ def verify(baseline, preview, report):
         baseline_native = {n for n in old_files if n.startswith("assets/") and not n.startswith(verified.ATLAS_PREFIX)}
         native = {n for n in new_files if n.startswith("assets/") and not n.startswith(verified.ATLAS_PREFIX)}
         require(baseline_native <= native, "Preview omitted previously released native asset")
-        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "assets"], cwd=ROOT).decode("utf-8").split("\x00")
-        expected = {n for n in tracked if n and not n.startswith(verified.ATLAS_PREFIX)}
-        require(native == expected, "Preview native resource set differs from tracked source")
+        tracked = set(subprocess.check_output(["git", "ls-files", "-z", "--", "assets", "pages/books"], cwd=ROOT).decode("utf-8").split("\x00"))
+        expected = {n for n in tracked if n.startswith("assets/") and not n.startswith(verified.ATLAS_PREFIX)}
+        require(not (expected & OFFLINE_BOOKS.keys()), "Ambiguous offline book source mapping")
+        require(native == expected | OFFLINE_BOOKS.keys(), "Preview native set differs from tracked assets plus exactly three mapped books")
         require("assets/word-atlas-third-party-notices.txt" in native, "Atlas attribution missing")
         for name in sorted(expected):
             path = ROOT / name
-            require(path.is_file() and not path.is_symlink(), "Native source asset is absent")
+            require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(ROOT), "Native source asset is absent or unsafe")
             with path.open("rb") as a, new_zip.open(new_files[name]) as b:
                 verified.compare_streams(a, b, "Preview native asset differs from source")
+        book_report = {}
+        for apk_name, (repo_name, size, pinned_sha) in sorted(OFFLINE_BOOKS.items()):
+            require(repo_name in tracked, "Mapped PDF source is not tracked")
+            path = ROOT / repo_name
+            require(path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(ROOT)
+                    and path.stat().st_size == size and verified.digest(path) == pinned_sha,
+                    "Mapped PDF does not match the pinned tracked public source")
+            require(new_files[apk_name].file_size == size, "Bundled PDF byte length changed")
+            with path.open("rb") as a:
+                require(a.read(5) == b"%PDF-", "Mapped book is not a PDF")
+                a.seek(0)
+                with new_zip.open(new_files[apk_name]) as b:
+                    packaged_sha = verified.compare_streams(a, b, "Bundled PDF differs from the tracked source")
+            require(packaged_sha == pinned_sha, "Bundled PDF SHA-256 changed")
+            book_report[apk_name] = {"source": repo_name, "bytes": size, "sha256": pinned_sha,
+                                     "byte_for_byte_identical": True}
     data = {"schema": 1, "status": "verified", "source_commit": source,
             "package": PREVIEW_PACKAGE, "debuggable": True,
             "versionName": version["versionName"], "versionCode": version["versionCode"],
@@ -139,9 +167,10 @@ def verify(baseline, preview, report):
             "atlas_uncompressed_bytes": verified.ATLAS_BYTES, "atlas_audio_counts": audio,
             "atlas_inventory_sha256": aggregate.hexdigest(), "native_assets": len(native),
             "baseline_native_assets_retained": len(baseline_native), "zip_crc_verified": True,
+            "offline_book_pdfs": book_report, "offline_book_pdf_bytes": sum(b["bytes"] for b in book_report.values()),
             "signature_schemes": [1, 2, 3], "production_release": False}
     report.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    print("Full independent preview signature, native assets and 37,640 atlas bytes verified.")
+    print("Full independent preview signature, native assets, 37,640 atlas bytes and three mapped public offline PDF books verified.")
     print("Preview APK SHA-256: " + data["apk_sha256"])
 
 
