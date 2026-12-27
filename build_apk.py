@@ -106,7 +106,7 @@ PKG = "com.zsb.plan"
 # 钥匙一丢，之后所有更新都无法覆盖安装，只能卸载重装、进度全没了）
 KEYSTORE = os.path.join(PROJ, "keystore", "release.keystore")
 KS_ALIAS = "androiddebugkey"
-KS_PASS = "android"
+KS_PASS = os.environ.get("KS_PASS", "android")
 
 # 版本号由 version.json 决定；不存在则从 1 起。
 # 每次构建自动 +1，保证安卓认得出这是新版本（否则覆盖安装会失败）。
@@ -353,7 +353,18 @@ def zip_add(z, fp, arcname):
 
 
 def main(*, stream_atlas=False):
+    candidate = "--candidate" in sys.argv
     bump = "--bump" in sys.argv
+    if candidate:
+        if "--debug" in sys.argv or bump or "--atlas" not in sys.argv or "--atlas-lite" in sys.argv:
+            raise SystemExit("正式候选必须指定 --atlas，不能使用 --debug、--bump 或 --atlas-lite")
+        if not os.environ.get("KS_PASS"):
+            raise SystemExit("正式候选缺少签名密码 Secret：KS_PASS")
+        if PKG != "com.zsb.plan" or APP_NAME != "zhuansheng":
+            raise SystemExit("正式候选必须保留原应用包名与文件名")
+        if not os.path.isfile(KEYSTORE):
+            raise SystemExit("正式候选缺少原签名钥匙，禁止生成替代签名")
+        print("正式候选模式：仅构建和校验 APK，不发布、不生成在线更新清单。")
     # --debug：出 debuggable 包，可用 adb run-as 直接读写存档。
     # 只在本地验证时用；发版永远不带这个参数（生产包必须不可调试）。
     debug = "--debug" in sys.argv
@@ -539,34 +550,47 @@ def main(*, stream_atlas=False):
     # 的分支——那正是让更新装不上的根因。
     suffix = "-debug" if debug else ""
     final = os.path.join(BUILD, "%s-v%s%s.apk" % (APP_NAME, vname, suffix))
-    run([JAVA, "-cp", APKSIGNER_JAR, "com.android.apksigner.ApkSignerTool",
-         "sign",
-         "--ks", KEYSTORE,
-         "--ks-key-alias", KS_ALIAS,
-         "--ks-pass", "pass:" + KS_PASS,
-         "--key-pass", "pass:" + KS_PASS,
-         "--out", final,
-         aligned], "apksigner 签名（固定钥匙）")
+    # Never put the password on a command line or in build output. The ephemeral child
+    # process environment supports apksigner's env: and JDK keytool's :env syntax.
+    sign_var = "ZSB_APK_SIGNING_PASSWORD"
+    old_sign_env = os.environ.get(sign_var)
+    os.environ[sign_var] = KS_PASS
+    try:
+        run([JAVA, "-cp", APKSIGNER_JAR, "com.android.apksigner.ApkSignerTool",
+             "sign",
+             "--ks", KEYSTORE,
+             "--ks-key-alias", KS_ALIAS,
+             "--ks-pass", "env:" + sign_var,
+             "--key-pass", "env:" + sign_var,
+             "--out", final,
+             aligned], "apksigner 签名（固定钥匙）")
 
-    # ── 8. 校验 ─────────────────────────────────────────
-    print("\n▶ 校验签名")
-    r = subprocess.run([JAVA, "-cp", APKSIGNER_JAR,
-                        "com.android.apksigner.ApkSignerTool", "verify", "--verbose", final],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    for line in (r.stdout or "").strip().splitlines()[:12]:
-        print("    " + line)
+        print("\n▶ 校验签名")
+        result = subprocess.run([JAVA, "-cp", APKSIGNER_JAR,
+                                 "com.android.apksigner.ApkSignerTool", "verify", "--verbose", final],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for line in (result.stdout or "").strip().splitlines()[:12]:
+            print("    " + line)
+        if result.returncode != 0:
+            raise SystemExit("APK 签名校验失败，禁止交付")
+        print("\n▶ 签名指纹（最终升级必须与旧正式包一致）")
+        result = subprocess.run([KEYTOOL, "-list", "-v", "-keystore", KEYSTORE,
+                                 "-alias", KS_ALIAS, "-storepass:env", sign_var],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode != 0 and candidate:
+            raise SystemExit("正式候选的签名指纹读取失败")
+        for line in (result.stdout or "").splitlines():
+            if "SHA256:" in line:
+                print("    " + line.strip())
+    finally:
+        if old_sign_env is None:
+            os.environ.pop(sign_var, None)
+        else:
+            os.environ[sign_var] = old_sign_env
 
-    # 打印签名指纹：装机出问题时，这个值能确认是不是同一把钥匙
-    print("\n▶ 签名指纹（更新能否覆盖安装，取决于它是否始终一致）")
-    r = subprocess.run([KEYTOOL, "-list", "-v", "-keystore", KEYSTORE,
-                        "-alias", KS_ALIAS, "-storepass", KS_PASS],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    for line in (r.stdout or "").splitlines():
-        if "SHA256:" in line:
-            print("    " + line.strip())
-
-    # 版本号落盘：下次构建自动 +1
-    write_version(vcode, vname)
+    # A candidate is bound to its checkout: do not rewrite tracked release metadata.
+    if not candidate:
+        write_version(vcode, vname)
 
     print("\n" + "=" * 62)
     print("  ✅ 构建成功")
@@ -586,6 +610,10 @@ def main(*, stream_atlas=False):
         print("\n  调试包已就绪，装它可以直接 run-as 改存档：")
         print("    adb install -r \"%s\"" % share)
         print("    adb shell run-as %s cat shared_prefs/zsb_game.xml" % PKG)
+        return
+
+    if candidate:
+        print("正式候选 APK 已生成；未调用任何发版或更新清单脚本。")
         return
 
     # 顺手把 pages/ 下的清单也生成了。

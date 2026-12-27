@@ -1,0 +1,689 @@
+name: Official 1.5.59 candidate
+
+# Only the specifically commissioned release branch can build and stage a draft.
+# Publication is a separate reviewed action, never performed by this workflow.
+on:
+  push:
+    branches:
+      - release/1.5.59
+
+permissions:
+  contents: read
+
+concurrency:
+  group: official-candidate-1-5-59
+  cancel-in-progress: false
+
+jobs:
+  build_candidate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.5.59' && github.event.deleted != true
+    name: Build and verify signed production APK on GitHub
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      apk_sha256: ${{ steps.verify.outputs.apk_sha256 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+      JAVA_TOOL_OPTIONS: '-Duser.language=en -Duser.country=US -Dfile.encoding=UTF-8'
+    steps:
+      - name: Check out exact candidate source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      - name: Guard source, package version and Android SDK 34
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPOSITORY" = bianhongjun38/zhuansheng
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 - <<'VERSION'
+          import json
+          v = json.load(open("version.json", encoding="utf-8"))
+          assert v["versionName"] == "1.5.59" and v["versionCode"] == 82
+          VERSION
+          if [ -n "$(git ls-files -- assets/atlas keystore tmp/preview '*.keystore' '*.jks' '*.p12' '*.pfx')" ]; then
+            echo "::error::Private atlas or signing input must not be tracked."
+            exit 1
+          fi
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing}}"
+          bt="$sdk/build-tools/34.0.0"
+          if [ ! -f "$sdk/platforms/android-34/android.jar" ] || [ ! -x "$bt/aapt2" ]; then
+            manager="$(command -v sdkmanager || true)"
+            manager="${manager:-$sdk/cmdline-tools/latest/bin/sdkmanager}"
+            "$manager" --sdk_root="$sdk" 'platforms;android-34' 'build-tools;34.0.0'
+          fi
+          for file in "platforms/android-34/android.jar" "build-tools/34.0.0/aapt" \
+              "build-tools/34.0.0/aapt2" "build-tools/34.0.0/zipalign" \
+              "build-tools/34.0.0/lib/d8.jar" "build-tools/34.0.0/lib/apksigner.jar" \
+              "build-tools/34.0.0/core-lambda-stubs.jar"; do
+            test -f "$sdk/$file"
+          done
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          java -version
+          python3 --version
+
+      - name: Verify pinned public baseline and extract only atlas payload
+        run: |
+          set -euo pipefail
+          inputs="$RUNNER_TEMP/official-release-input"
+          mkdir -p "$inputs"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+            https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.58/zhuansheng-v1.5.58.apk \
+            --output "$inputs/baseline-v1.5.58.apk"
+          python3 test/release_candidate.py prepare \
+            --baseline "$inputs/baseline-v1.5.58.apk" --atlas-dist "$inputs/atlas"
+          printf 'IELTS_ATLAS_DIST=%s\n' "$inputs/atlas" >> "$GITHUB_ENV"
+
+      - name: Sign isolated production candidate without publishing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KS_PASS:-}" ]; then
+            echo "::error::Existing production signing secret is unavailable"
+            exit 1
+          fi
+          mkdir -p keystore
+          test ! -e keystore/release.keystore
+          trap 'rm -f -- keystore/release.keystore' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > keystore/release.keystore
+          unset KEYSTORE_BASE64
+          chmod 600 keystore/release.keystore
+          # Candidate mode has no version/Pages/upload side effects.
+          python3 build_apk.py --atlas --candidate
+          unset KS_PASS
+          test -f build/zhuansheng-v1.5.59.apk
+
+      - name: Verify production package, complete resource bytes and regression tests
+        id: verify
+        run: |
+          set -euo pipefail
+          test ! -e keystore/release.keystore
+          delivery="$RUNNER_TEMP/official-candidate-delivery"
+          mkdir -p "$delivery"
+          # Pin Maven dependency used by the existing JVM regression runner.
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --tlsv1.2 \
+            https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar \
+            --output /tmp/json-20240303.jar
+          printf '%s  %s\n' '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' /tmp/json-20240303.jar | sha256sum --check
+          # --candidate explicitly defers only live-publication fallback checks,
+          # while exercising all other regression, Android and signature checks.
+          python3 verify.py --candidate | tee "$delivery/verify.log"
+          apk=build/zhuansheng-v1.5.59.apk
+          python3 test/release_candidate.py verify \
+            --baseline "$RUNNER_TEMP/official-release-input/baseline-v1.5.58.apk" \
+            --candidate "$apk" --report "$delivery/candidate-report.json"
+          install -m 0644 "$apk" "$delivery/zhuansheng-v1.5.59.apk"
+          cmp --silent "$apk" "$delivery/zhuansheng-v1.5.59.apk"
+          ( cd "$delivery"; sha256sum zhuansheng-v1.5.59.apk > SHA256SUMS.txt )
+          digest="$(sha256sum "$apk" | awk '{print $1}')"
+          printf 'apk_sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          git diff --quiet HEAD -- || { echo "::error::Candidate build modified tracked files"; exit 1; }
+          python3 - "$delivery" <<'GATE'
+          import json, pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          expected = {"zhuansheng-v1.5.59.apk", "candidate-report.json", "verify.log", "SHA256SUMS.txt"}
+          items = list(p.iterdir())
+          if {x.name for x in items} != expected or any(
+              x.is_symlink() or not x.is_file() or x.stat().st_size == 0 for x in items
+          ):
+              raise SystemExit("Unexpected candidate artifact member; upload blocked.")
+          sensitive = re.compile(
+              r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]|/home/agent/|/workspace/scratch/|"
+              r"(?i:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+              r"Bearer\s+[A-Za-z0-9._-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|"
+              r"(?:GH_TOKEN|GITHUB_TOKEN|KEYSTORE_BASE64|KS_PASS|ZSB_APK_SIGNING_PASSWORD)\s*[:=]\s*\S+)"
+          )
+          for name in expected - {"zhuansheng-v1.5.59.apk"}:
+              if sensitive.search((p / name).read_text(encoding="utf-8")):
+                  raise SystemExit("Sensitive-looking candidate evidence; upload blocked.")
+          report = json.loads((p / "candidate-report.json").read_text(encoding="utf-8"))
+          if report.get("status") != "verified" or not report.get("atlas_byte_for_byte_identical"):
+              raise SystemExit("Candidate resource proof absent.")
+          GATE
+          {
+            echo '### Signed candidate APK (not published)'
+            echo
+            cat "$delivery/candidate-report.json"
+            echo
+            cat "$delivery/SHA256SUMS.txt"
+            echo
+            echo 'Candidate verification passed; publication-dependent live fallback checks remain deferred.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload signed candidate APK and verification evidence
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: official-1.5.59-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/official-candidate-delivery/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  upgrade:
+    needs: build_candidate
+    if: github.ref == 'refs/heads/release/1.5.59' && github.event_name == 'push'
+    name: Verify real in-place upgrade on hosted Android 34
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    outputs:
+      installed_sha256: ${{ steps.evidence.outputs.installed_sha256 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - name: Check out exact upgrade-test source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      - name: Download the exact signed candidate artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build_candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/official-upgrade-input/
+          merge-multiple: true
+
+      - name: Check candidate hash, source and public baseline
+        id: artifact_check
+        env:
+          BUILT_SHA256: ${{ needs.build_candidate.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          input="$RUNNER_TEMP/official-upgrade-input"
+          test -f "$input/zhuansheng-v1.5.59.apk"
+          ( cd "$input"; sha256sum --check --strict SHA256SUMS.txt )
+          digest="$(sha256sum "$input/zhuansheng-v1.5.59.apk" | awk '{print $1}')"
+          test "$digest" = "$BUILT_SHA256"
+          python3 - "$input/candidate-report.json" "$digest" <<'META'
+          import json, os, sys
+          r = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert r["status"] == "verified" and r["source_commit"] == os.environ["GITHUB_SHA"]
+          assert r["candidate_sha256"] == sys.argv[2] and r["package"] == "com.zsb.plan"
+          assert r["versionName"] == "1.5.59" and r["versionCode"] == 82
+          assert r["signer_sha256"] == "05246ed947732bcd96b706f8ede900b1db28e523e7902c750570f5f402db122d"
+          assert r["atlas_entries"] == 37640 and r["atlas_byte_for_byte_identical"]
+          META
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+            https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.58/zhuansheng-v1.5.58.apk \
+            --output "$input/baseline-v1.5.58.apk"
+          printf '%s  %s\n' '9215bed8f4d8ed54ba8006c0a517a223be756a3b054a687053ba5b0aec363a25' "$input/baseline-v1.5.58.apk" | sha256sum --check
+          printf 'apk=%s\nsha256=%s\n' "$input/zhuansheng-v1.5.59.apk" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Provision the hosted Android emulator
+        id: provision
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          test -c /dev/kvm || { echo "::error::Hosted runner has no KVM; UI smoke not verified"; exit 2; }
+          # Only this disposable GitHub VM is changed; no host PC or release assets.
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing on runner}}"
+          manager="$(command -v sdkmanager || true)"
+          manager="${manager:-$sdk/cmdline-tools/latest/bin/sdkmanager}"
+          # A GitHub-hosted runner is disposable; accept the public SDK licences
+          # here, without changing any user's machine.
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --sdk_root="$sdk" 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'emulator' 'system-images;android-34;google_apis;x86_64'
+          # Ubuntu 24.04 hosted runners may omit PulseAudio's shared library.
+          # The emulator's QEMU binary requires libpulse.so.0 at load time even
+          # with -noaudio. Install only the diagnosed public runner dependency.
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends libpulse0
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          missing="$(ldd "$qemu" | awk '/=> not found/{print $1}' || true)"
+          if [ -n "$missing" ]; then
+            printf 'Direct QEMU loader unresolved names (launcher can supply bundled libraries):\n%s\n' "$missing" | head -n 20
+          fi
+          if grep -Fxq 'libpulse.so.0' <<< "$missing"; then
+            echo "::error::QEMU still cannot find the diagnosed PulseAudio client library"
+            exit 2
+          fi
+          "$sdk/emulator/emulator" -version
+          "$sdk/emulator/emulator" -accel-check
+          "$sdk/platform-tools/adb" version
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
+
+      - name: Verify baseline package and production certificate before installation
+        run: python3 test/release_candidate.py check-baseline --baseline "$RUNNER_TEMP/official-upgrade-input/baseline-v1.5.58.apk"
+
+      - name: Exercise real production in-place upgrade offline
+        id: smoke
+        env:
+          VERIFIED_APK: ${{ steps.artifact_check.outputs.apk }}
+          CANDIDATE_SHA256: ${{ steps.artifact_check.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          out="$RUNNER_TEMP/official-upgrade-evidence"
+          mkdir -p "$out"
+          sdk="$ANDROID_SDK_ROOT"
+          serial=emulator-5554
+          adb="$sdk/platform-tools/adb"
+          emulator="$sdk/emulator/emulator"
+          manager="$(command -v avdmanager || true)"
+          manager="${manager:-$sdk/cmdline-tools/latest/bin/avdmanager}"
+          log="$RUNNER_TEMP/official-upgrade-emulator-private.log"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/official-upgrade-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          pid=""
+          phase=avd-create
+
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            set +e
+            if [ "$rc" -ne 0 ] && [ "$phase" != ui-script ]; then
+              printf 'infra_phase=%s\n' "$phase" >> "$GITHUB_OUTPUT"
+              echo "::error::Hosted Android infrastructure failed during $phase (exit $rc)"
+              if [ -f "$log" ]; then
+                # Only bounded, filtered infrastructure diagnostics enter the job log.
+                # The complete emulator stream is not uploaded as an artifact.
+                python3 - "$log" <<'BOOTLOG'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          with p.open("rb") as f:
+              f.seek(max(0, p.stat().st_size - 65536))
+              lines = f.read().decode("utf-8", errors="replace").splitlines()
+          relevant = [line for line in lines if re.search(
+              r"error|panic|fatal|warn|invalid|space|gpu|vulkan|kvm|qemu|render|accel|boot|disk",
+              line, re.I)]
+          for line in (relevant or lines)[-30:]:
+              line = re.sub(r"(?i)(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+",
+                            "[redacted]", line)
+              line = re.sub(r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]\S+", "[path redacted]", line)
+              print("emulator:", line[:400])
+          BOOTLOG
+              fi
+              "$adb" devices || true
+            fi
+            if [ -n "$pid" ]; then
+              timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+              kill "$pid" >/dev/null 2>&1 || true
+              wait "$pid" >/dev/null 2>&1 || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "$emulator" -version
+          df -Ph "$ANDROID_AVD_HOME"
+          available_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR == 2 {print $4}')"
+          test "$available_kib" -ge 6291456 || { echo "::error::Insufficient free space for a fresh emulator"; exit 2; }
+
+          printf 'no\n' | "$manager" create avd --force --name official-upgrade-ci \
+            --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
+          config="$ANDROID_AVD_HOME/official-upgrade-ci.avd/config.ini"
+          test -f "$config"
+          # Set hardware sizing through the AVD config, not ambiguous emulator
+          # CLI flags. Four GiB guest data space covers the baseline and in-place update.
+          python3 - "$config" <<'AVDCONFIG'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          keys = {"hw.cpu.ncore": "2", "hw.ramSize": "2048",
+                  "disk.dataPartition.size": "4096M"}
+          lines = [line for line in p.read_text(encoding="utf-8").splitlines()
+                   if line.partition("=")[0].strip() not in keys]
+          lines.extend(f"{key}={value}" for key, value in keys.items())
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          AVDCONFIG
+
+          phase=adb-server
+          timeout 20s "$adb" start-server
+          "$adb" devices
+
+          phase=emulator-launch
+          # Android's current emulator documentation deprecates
+          # swiftshader_indirect; the supported software mode selects an
+          # appropriate host-independent renderer while KVM accelerates the CPU.
+          "$emulator" -avd official-upgrade-ci -port 5554 -no-window -noaudio -no-boot-anim \
+            -no-snapshot -accel on -gpu software -camera-back none -camera-front none \
+            > "$log" 2>&1 &
+          pid=$!
+          phase=boot
+          deadline=$((SECONDS + 360))
+          booted=0
+          count=0
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "::error::Emulator process exited before boot"
+              exit 2
+            fi
+            adb_state="$(timeout 8s "$adb" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+            if [ "$adb_state" = device ]; then
+              boot="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$boot" = 1 ]; then booted=1; break; fi
+            fi
+            if (( count % 10 == 0 )); then
+              printf 'Emulator boot wait: ADB state %s, %ss remaining\n' "${adb_state:-not-registered}" "$((deadline - SECONDS))"
+            fi
+            count=$((count + 1))
+            sleep 3
+          done
+          test "$booted" -eq 1 || { echo "::error::Emulator boot timed out; UI not verified"; exit 2; }
+          echo "Fresh Android 34 emulator boot completed."
+          phase=offline
+          "$adb" -s "$serial" shell input keyevent 82
+          "$adb" -s "$serial" shell settings put system accelerometer_rotation 0
+          "$adb" -s "$serial" shell settings put system user_rotation 0
+          "$adb" -s "$serial" shell settings put system screen_off_timeout 600000
+          "$adb" -s "$serial" shell wm size 1080x1920
+          "$adb" -s "$serial" shell wm density 420
+          # Fresh, offline Android guest: no existing accounts, sign-in, or service calls.
+          "$adb" -s "$serial" shell cmd connectivity airplane-mode enable
+          "$adb" -s "$serial" shell svc wifi disable
+          "$adb" -s "$serial" shell svc data disable
+          offline=0
+          for _ in $(seq 1 25); do
+            airplane="$("$adb" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+            state="$("$adb" -s "$serial" shell dumpsys connectivity)"
+            if [ "$airplane" = 1 ] && grep -Eiq '^[[:space:]]*Active default network:[[:space:]]*(none|null)[[:space:]]*$' <<< "$state"; then
+              offline=1; break
+            fi
+            sleep 2
+          done
+          test "$offline" -eq 1 || { echo "::error::Offline guest condition unverified; app will not be launched"; exit 2; }
+          echo "Fresh Android 34 guest verified offline. Upgrade script owns both installations."
+          phase=ui-script
+          set +e
+          python3 test/game/official_upgrade_smoke.py --serial "$serial" --out "$out" \
+            --baseline-apk "$RUNNER_TEMP/official-upgrade-input/baseline-v1.5.58.apk" \
+            --candidate-apk "$VERIFIED_APK" --candidate-sha256 "$CANDIDATE_SHA256"
+          rc=$?
+          set -e
+          printf 'script_exit=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+
+      - name: Finalize and validate upgrade evidence
+        id: evidence
+        if: always() && !cancelled()
+        env:
+          APK_OUTCOME: ${{ steps.artifact_check.outcome }}
+          PROVISION_OUTCOME: ${{ steps.provision.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          SMOKE_EXIT: ${{ steps.smoke.outputs.script_exit }}
+          INFRA_PHASE: ${{ steps.smoke.outputs.infra_phase }}
+          APK_SHA256: ${{ steps.artifact_check.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/official-upgrade-evidence"
+          mkdir -p "$out"
+          python3 - "$out" <<'PY'
+          import json, os, pathlib, re, sys
+          out = pathlib.Path(sys.argv[1])
+          baseline = "9215bed8f4d8ed54ba8006c0a517a223be756a3b054a687053ba5b0aec363a25"
+          runner_status = {
+              "source_commit": os.environ["GITHUB_SHA"],
+              "apk_sha256": os.environ.get("APK_SHA256"),
+              "baseline_sha256": baseline,
+              "artifact_check": os.environ.get("APK_OUTCOME"),
+              "provision_emulator": os.environ.get("PROVISION_OUTCOME"),
+              "smoke_step": os.environ.get("SMOKE_OUTCOME"),
+              "smoke_script_exit": os.environ.get("SMOKE_EXIT") or None,
+              "infrastructure_phase": os.environ.get("INFRA_PHASE") or None,
+              "coverage": "Fresh hosted Android 34 official in-place upgrade with synthetic offline progress; not a physical-phone or production-service test."
+          }
+          exit_code = runner_status["smoke_script_exit"]
+          runner_status["conclusion"] = {
+              "0": "tested_upgrade_passed", "1": "ui_assertion_failed", "2": "environment_unverified"
+          }.get(exit_code, "not_completed")
+          result = out / "result.json"
+          if not result.exists():
+              if exit_code == "0":
+                  raise SystemExit("Passing upgrade has no result evidence.")
+              result.write_text(json.dumps({
+                  "status": "unverified", "reason": "The hosted upgrade script did not produce a result."
+              }, ensure_ascii=False, indent=2), encoding="utf-8")
+          report = json.loads(result.read_text(encoding="utf-8"))
+          if exit_code == "0" and (
+              report.get("status") != "pass"
+              or report.get("source_sha") != runner_status["source_commit"]
+              or report.get("baseline_sha256") != baseline
+              or report.get("baseline_installed_sha256") != baseline
+              or report.get("candidate_sha256") != runner_status["apk_sha256"]
+              or report.get("candidate_installed_sha256") != runner_status["apk_sha256"]
+              or not report.get("steps")
+          ):
+              raise SystemExit("Passing in-place upgrade does not identify verified APKs and source.")
+          (out / "runner-status.json").write_text(
+              json.dumps(runner_status, ensure_ascii=False, indent=2), encoding="utf-8")
+          metadata = {"result.json", "runner-status.json"}
+          images = []
+          sensitive = re.compile(
+              r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]|/home/agent/|/workspace/scratch/|"
+              r"(?i:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+              r"Bearer\s+[A-Za-z0-9._-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|"
+              r"(?:GH_TOKEN|GITHUB_TOKEN|KEYSTORE_BASE64|KS_PASS)\s*[:=]\s*\S+)"
+          )
+          for item in out.iterdir():
+              if item.is_symlink() or not item.is_file() or item.stat().st_size == 0:
+                  raise SystemExit("Invalid upgrade evidence file; upload blocked.")
+              if item.name in metadata:
+                  if item.stat().st_size > 64 * 1024:
+                      raise SystemExit("Upgrade JSON too large.")
+                  content = item.read_text(encoding="utf-8")
+                  if sensitive.search(content) or not isinstance(json.loads(content), dict):
+                      raise SystemExit("Unsafe upgrade metadata; upload blocked.")
+              elif re.fullmatch(r"(?:[0-9]{2}-[a-z0-9-]+|failure)\.png", item.name):
+                  if item.stat().st_size > 8 * 1024 * 1024:
+                      raise SystemExit("Oversized upgrade screenshot.")
+                  with item.open("rb") as stream:
+                      if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                          raise SystemExit("Invalid upgrade PNG.")
+                  images.append(item)
+              else:
+                  raise SystemExit("Unexpected upgrade evidence file.")
+          if len(images) > 12 or (exit_code == "0" and not images):
+              raise SystemExit("Unexpected upgrade screenshot count.")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("### Hosted official in-place upgrade\n\n"
+                            f"Result: {runner_status['conclusion']}\n\n"
+                            f"Permitted synthetic screenshots: {len(images)}.\n\n"
+                            + runner_status["coverage"] + "\n")
+          if exit_code == "0":
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write("installed_sha256=" + report["candidate_installed_sha256"] + "\n")
+          PY
+
+      - name: Upload restricted upgrade evidence
+        if: always() && !cancelled() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: official-upgrade-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/official-upgrade-evidence/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  stage_draft:
+    needs: [build_candidate, upgrade]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/1.5.59' && needs.build_candidate.result == 'success' && needs.upgrade.result == 'success'
+    name: Stage verified candidate as NEW UNPUBLISHED draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download the verified signed candidate by artifact ID
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build_candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/official-draft-input/
+          merge-multiple: true
+
+      - name: Check release guards and stage only the verified APK (draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT_SHA256: ${{ needs.build_candidate.outputs.apk_sha256 }}
+          UPGRADED_SHA256: ${{ needs.upgrade.outputs.installed_sha256 }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REPO" = bianhongjun38/zhuansheng
+          test "$GITHUB_REF" = refs/heads/release/1.5.59
+          tag=v1.5.59
+          input="$RUNNER_TEMP/official-draft-input"
+          evidence="$RUNNER_TEMP/official-draft-evidence"
+          mkdir -p "$evidence"
+          apk="$input/zhuansheng-v1.5.59.apk"
+          test -f "$apk"
+          ( cd "$input"; sha256sum --check --strict SHA256SUMS.txt )
+          digest="$(sha256sum "$apk" | awk '{print $1}')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          test "$digest" = "$BUILT_SHA256"
+          test "$digest" = "$UPGRADED_SHA256"
+          bytes="$(stat -c %s "$apk")"
+          jq -e --arg sha "$GITHUB_SHA" --arg hash "$digest" --argjson bytes "$bytes" \
+            '.status == "verified" and .source_commit == $sha and .candidate_sha256 == $hash and .candidate_bytes == $bytes and .package == "com.zsb.plan" and .versionName == "1.5.59" and .versionCode == 82 and .signer_sha256 == "05246ed947732bcd96b706f8ede900b1db28e523e7902c750570f5f402db122d" and .atlas_byte_for_byte_identical' \
+            "$input/candidate-report.json" >/dev/null
+          gh api "repos/$GITHUB_REPO/git/ref/heads/release/1.5.59" --jq '.object.sha' | grep -Fx "$GITHUB_SHA"
+          jq_check_old() {
+            jq -e '.tag_name == "v1.5.58" and .draft == false and .prerelease == false
+              and any(.assets[]; .id == 699002803 and .name == "zhuansheng-v1.5.58.apk"
+              and .size == 486637059 and .digest == "sha256:9215bed8f4d8ed54ba8006c0a517a223be756a3b054a687053ba5b0aec363a25")' >/dev/null
+          }
+          gh api "repos/$GITHUB_REPO/releases/latest" | jq_check_old
+          # A failed existence check for a reason other than a true 404 is unsafe.
+          if gh api --silent "repos/$GITHUB_REPO/git/ref/tags/$tag" 2>"$RUNNER_TEMP/tag-check.err"; then
+            echo "::error::Target tag already exists; refusing to stage"
+            exit 1
+          elif ! grep -Eq 'HTTP 404|404 Not Found' "$RUNNER_TEMP/tag-check.err"; then
+            echo "::error::Cannot establish tag absence safely"
+            exit 1
+          fi
+          # Listing as the authorized token includes both draft and public releases.
+          hits="$(gh api --paginate "repos/$GITHUB_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "v1.5.59") | .id')"
+          test -z "$hits" || { echo "::error::A release or draft with this version already exists"; exit 1; }
+
+          cat > "$RUNNER_TEMP/release-notes.txt" <<'NOTES'
+          ## 词汇塔战斗体验更新
+          - 手牌、词牌选择与取消、拖拽出牌、释义题和结束回合交互优化。
+          - 增加清晰的战斗反馈和状态信息，完善手牌/战斗结算的回归测试。
+          - 保留正式应用包名、签名和完整离线雅思词图；已在 GitHub 托管 Android 34 上验证从 1.5.58 覆盖升级。
+          NOTES
+          # This creates a new DRAFT only. Never invoke a publish/edit operation.
+          gh api --method POST "repos/$GITHUB_REPO/releases" \
+            -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="$tag" \
+            -f body="$(cat "$RUNNER_TEMP/release-notes.txt")" -F draft=true -F prerelease=false -f make_latest=false \
+            > "$RUNNER_TEMP/draft-create.json"
+          release_id="$(jq -er '.id' "$RUNNER_TEMP/draft-create.json")"
+          jq -n --argjson id "$release_id" --arg sha "$GITHUB_SHA" --arg hash "$digest" \
+            '{status:"draft_created_unverified",release_id:$id,source_commit:$sha,apk_sha256:$hash,draft:true}' \
+            > "$evidence/draft-stage.json"
+          # Verify identity before uploading; do not change or delete existing releases.
+          gh api "repos/$GITHUB_REPO/releases/$release_id" | jq -e --arg sha "$GITHUB_SHA" \
+            '.draft == true and .prerelease == false and .tag_name == "v1.5.59"
+             and .target_commitish == $sha and (.assets | length) == 0' >/dev/null
+          gh release upload "$tag" "$apk" --repo "$GITHUB_REPO"
+
+          complete=0
+          for _ in $(seq 1 6); do
+            gh api "repos/$GITHUB_REPO/releases/$release_id/assets?per_page=100" > "$RUNNER_TEMP/draft-assets.json"
+            if jq -e --arg digest "sha256:$digest" --argjson bytes "$bytes" \
+              'length == 1 and .[0].name == "zhuansheng-v1.5.59.apk" and .[0].size == $bytes
+               and .[0].state == "uploaded" and .[0].digest == $digest' "$RUNNER_TEMP/draft-assets.json" >/dev/null; then
+              complete=1; break
+            fi
+            sleep 5
+          done
+          test "$complete" -eq 1 || { echo "::error::Draft asset metadata/digest not verified; do not publish"; exit 1; }
+          gh api "repos/$GITHUB_REPO/releases/$release_id" | jq -e --arg sha "$GITHUB_SHA" \
+            '.draft == true and .prerelease == false and .tag_name == "v1.5.59" and .target_commitish == $sha
+             and (.assets | length) == 1' >/dev/null
+          # A draft may leave tag creation until publication; if the service
+          # creates a ref during staging, it must already resolve to our commit.
+          tag_state=absent_until_publish
+          tag_sha=""
+          if gh api "repos/$GITHUB_REPO/git/ref/tags/$tag" > "$RUNNER_TEMP/tag-after.json" 2> "$RUNNER_TEMP/tag-after.err"; then
+            tag_type="$(jq -er '.object.type' "$RUNNER_TEMP/tag-after.json")"
+            tag_sha="$(jq -er '.object.sha' "$RUNNER_TEMP/tag-after.json")"
+            if [ "$tag_type" = tag ]; then
+              tag_json="$(gh api "repos/$GITHUB_REPO/git/tags/$tag_sha")"
+              test "$(jq -er '.object.type' <<< "$tag_json")" = commit
+              tag_sha="$(jq -er '.object.sha' <<< "$tag_json")"
+            else
+              test "$tag_type" = commit
+            fi
+            test "$tag_sha" = "$GITHUB_SHA"
+            tag_state=exact_candidate_ref
+          elif ! grep -Eq 'HTTP 404|404 Not Found' "$RUNNER_TEMP/tag-after.err"; then
+            echo "::error::Cannot verify draft tag state; do not publish"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPO/git/ref/heads/release/1.5.59" --jq '.object.sha' | grep -Fx "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPO/releases/latest" | jq_check_old
+          jq -n --argjson id "$release_id" --argjson asset "$(jq -er '.[0].id' "$RUNNER_TEMP/draft-assets.json")" \
+            --arg sha "$GITHUB_SHA" --arg hash "$digest" --argjson bytes "$bytes" --arg tag_state "$tag_state" --arg tag_sha "$tag_sha" \
+            '{status:"draft_verified_unpublished",release_id:$id,asset_id:$asset,source_commit:$sha,
+              apk_sha256:$hash,apk_bytes:$bytes,asset_name:"zhuansheng-v1.5.59.apk",draft:true,public_latest:"v1.5.58",tag_ref_state:$tag_state,tag_ref_sha:(if $tag_sha == "" then null else $tag_sha end)}' \
+            > "$evidence/draft-stage.json"
+          {
+            echo '### Verified UNPUBLISHED release draft'
+            echo
+            cat "$evidence/draft-stage.json"
+            echo
+            echo 'No publication occurred. The currently public latest release remains v1.5.58.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload draft-stage metadata only
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: official-draft-stage-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/official-draft-evidence/draft-stage.json
+          if-no-files-found: ignore
+          retention-days: 14

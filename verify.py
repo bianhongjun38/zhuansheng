@@ -6,6 +6,7 @@
 用法：
     python verify.py            # 跑测试 + 检查 APK
     python verify.py --build    # 先重新构建再验证
+    python verify.py --candidate # 只验证正式候选；在线清单同步项待发布后核对
 
 退出码 0 = 全部通过，非 0 = 有失败项。
 """
@@ -98,7 +99,10 @@ def run(cmd, cwd=None):
 
 
 def main():
+    candidate = "--candidate" in sys.argv
     rebuild = "--build" in sys.argv
+    if candidate and rebuild:
+        raise SystemExit("候选验证不允许自动构建或发布，请先在 GitHub 构建正式候选 APK")
 
     if rebuild:
         print("▶ 重新构建 APK")
@@ -228,13 +232,14 @@ def main():
         # 词汇塔（Roguelike 游戏）：地图生成 / 出题 / 战斗引擎 / 存档 / 文案。
         # 参数是 assets 目录，它自己读 assets/game/vocab.json 与 cards.json。
         ("com.zsb.plan.GameSimTest", "词汇塔（地图/出题/战斗/存档/文案）", ASSETS_DIR),
+        ("com.zsb.plan.BattleInteractionTest", "词汇塔（选牌/费用/回合/结算/恢复）", ASSETS_DIR),
     )
     for cls, label, extra_arg in test_table:
         print("\n▶ " + label)
         # 词汇塔那套跑在独立的 build/gsim 里，且**绝不能**把 android.jar
         # 放进运行时 classpath（详见 1b 段：会让抽象的 android.content.Context
         # 赢过测试桩，直接抛 InstantiationError）。
-        if cls == "com.zsb.plan.GameSimTest":
+        if cls in ("com.zsb.plan.GameSimTest", "com.zsb.plan.BattleInteractionTest"):
             cls_path = JSON_JAR + os.pathsep + GSIM
         else:
             cls_path = JSON_JAR + os.pathsep + OUT
@@ -247,8 +252,12 @@ def main():
         # 从输出里抓「通过 N 项，失败 M 项」
         n_pass = n_fail = None
         for line in out.splitlines():
+            import re
+            ascii_stat = re.fullmatch(r"STAT\s+(\d+)\s+(\d+)", line.strip())
+            if ascii_stat:
+                n_pass, n_fail = int(ascii_stat.group(1)), int(ascii_stat.group(2))
+                continue
             if "通过" in line and "失败" in line:
-                import re
                 # 两种词序都认：
                 #   旧测试 "通过 12 项，失败 0 项"
                 #   新测试 "数学引擎：173 项通过，0 项失败"
@@ -344,6 +353,10 @@ def main():
     check("启动 Activity = MainActivity", "com.zsb.plan.MainActivity" in out)
     check("minSdk 23 / targetSdk 34",
           "sdkVersion:'23'" in out and "targetSdkVersion:'34'" in out)
+    if candidate:
+        check("正式候选 APK 版本与源码完全一致",
+              rc == 0 and f"versionCode='{vcode}'" in out and f"versionName='{vname}'" in out)
+        check("正式候选不可调试", rc == 0 and "application-debuggable" not in out)
 
     rc, out = run([os.path.join(BT, B.EXE_AAPT), "dump", "permissions", ascii_apk])
     # 权限白名单：只为「检查更新 + 下载新版 APK + 拉起安装器」服务。
@@ -365,7 +378,9 @@ def main():
 
     rc, out = run([os.path.join(BT, B.EXE_APKSIGNER), "verify", "--verbose", ascii_apk])
     check("签名校验通过（v1+v2+v3）",
-          "Verifies" in out and out.count("scheme") >= 3)
+          rc == 0 and "Verifies" in out and all(
+              re.search(r"Verified using v" + str(v) + r" scheme.*:\s*true", out, re.IGNORECASE)
+              for v in (1, 2, 3)))
 
     # dex 里该有的类
     # 注意：dexdump 不认含中文的绝对路径（实测只回 2 行就结束），
@@ -531,9 +546,12 @@ def main():
             man = json.load(open(man_path, encoding="utf-8"))
             man_int = int(man.get("versionInt") or 0)
             loc_int = _ver_int(vj["versionName"])
-            check("update.json 不落后于 version.json",
-                  man_int >= loc_int,
-                  "清单 %s / 本地 %s" % (man.get("versionName"), vj["versionName"]))
+            if candidate:
+                print("  待发布后核对：在线兜底清单版本（候选阶段保留旧清单）")
+            else:
+                check("update.json 不落后于 version.json",
+                      man_int >= loc_int,
+                      "清单 %s / 本地 %s" % (man.get("versionName"), vj["versionName"]))
             apk = man.get("apk") or {}
             # 2026-10-31：APK 447 MB 远超 Cloudflare Pages 单文件 25 MiB 上限，
             # 清单把 apk 置为 null（apkTooBigForPages=true），安装包地址改写在
@@ -548,9 +566,12 @@ def main():
                   bool(apk_url),
                   str(apk_url))
             apk_name = apk.get("name") or man.get("apkName") or ""
-            check("update.json 记录的包就是本地这版",
-                  apk_name == "zhuansheng-v%s.apk" % vj["versionName"],
-                  str(apk_name))
+            if candidate:
+                print("  待发布后核对：在线兜底清单安装包名（候选阶段不指向未发布 APK）")
+            else:
+                check("update.json 记录的包就是本地这版",
+                      apk_name == "zhuansheng-v%s.apk" % vj["versionName"],
+                      str(apk_name))
     except Exception as e:
         check("update.json 可解析", False, str(e))
 
