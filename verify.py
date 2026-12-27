@@ -7,9 +7,11 @@
     python verify.py            # 跑测试 + 检查 APK
     python verify.py --build    # 先重新构建再验证
     python verify.py --candidate # 只验证正式候选；在线清单同步项待发布后核对
+    python verify.py --preview-apk /path/to/preview.apk # 全量回归 + 独立预览包验证
 
 退出码 0 = 全部通过，非 0 = 有失败项。
 """
+import argparse
 import json
 import os
 import shutil
@@ -99,10 +101,17 @@ def run(cmd, cwd=None):
 
 
 def main():
-    candidate = "--candidate" in sys.argv
-    rebuild = "--build" in sys.argv
-    if candidate and rebuild:
-        raise SystemExit("候选验证不允许自动构建或发布，请先在 GitHub 构建正式候选 APK")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--candidate", action="store_true", help="正式候选；在线清单同步待发布后核对")
+    mode.add_argument("--build", action="store_true", help="历史正式构建入口")
+    mode.add_argument("--preview-apk", metavar="APK", help="已在 GitHub 构建的独立预览 APK")
+    options = parser.parse_args()
+    candidate, rebuild = options.candidate, options.build
+    preview = options.preview_apk is not None
+    apk_path = os.path.abspath(options.preview_apk) if preview else APK
+    if preview:
+        print("独立预览验收：原有回归测试全部执行；不读取正式签名密钥或发布更新。")
 
     if rebuild:
         print("▶ 重新构建 APK")
@@ -233,13 +242,15 @@ def main():
         # 参数是 assets 目录，它自己读 assets/game/vocab.json 与 cards.json。
         ("com.zsb.plan.GameSimTest", "词汇塔（地图/出题/战斗/存档/文案）", ASSETS_DIR),
         ("com.zsb.plan.BattleInteractionTest", "词汇塔（选牌/费用/回合/结算/恢复）", ASSETS_DIR),
+        ("com.zsb.plan.DeckBattleTest", "原生牌组（抽牌/能量/格挡/洗牌/奖励/恢复）", ASSETS_DIR),
     )
     for cls, label, extra_arg in test_table:
         print("\n▶ " + label)
         # 词汇塔那套跑在独立的 build/gsim 里，且**绝不能**把 android.jar
         # 放进运行时 classpath（详见 1b 段：会让抽象的 android.content.Context
         # 赢过测试桩，直接抛 InstantiationError）。
-        if cls in ("com.zsb.plan.GameSimTest", "com.zsb.plan.BattleInteractionTest"):
+        if cls in ("com.zsb.plan.GameSimTest", "com.zsb.plan.BattleInteractionTest",
+                    "com.zsb.plan.DeckBattleTest"):
             cls_path = JSON_JAR + os.pathsep + GSIM
         else:
             cls_path = JSON_JAR + os.pathsep + OUT
@@ -336,20 +347,24 @@ def main():
 
     # ── 3. APK 静态检查 ─────────────────────────────────
     print("\n▶ APK 检查")
-    if not os.path.isfile(APK):
-        check("APK 存在", False, APK)
+    if not os.path.isfile(apk_path):
+        check("APK 存在", False, apk_path)
         return summary()
-    check("APK 存在", True, "%.2f MB" % (os.path.getsize(APK) / 1024 / 1024))
+    check("APK 存在", True, "%.2f MB" % (os.path.getsize(apk_path) / 1024 / 1024))
 
     # 拷到 ASCII 路径再验（aapt 不认中文路径）
     import tempfile
     ascii_apk = os.path.join(tempfile.gettempdir(), "verify.apk")
     os.makedirs(os.path.dirname(ascii_apk), exist_ok=True)
-    shutil.copy(APK, ascii_apk)
+    shutil.copy(apk_path, ascii_apk)
 
     # aapt 在 build-tools 下
     rc, out = run([os.path.join(BT, B.EXE_AAPT), "dump", "badging", ascii_apk])
-    check("包名 = com.zsb.plan", "name='com.zsb.plan'" in out)
+    if preview:
+        check("独立预览包名 = com.zsb.plan.preview",
+              rc == 0 and "package: name='com.zsb.plan.preview'" in out)
+    else:
+        check("包名 = com.zsb.plan", "name='com.zsb.plan'" in out)
     check("启动 Activity = MainActivity", "com.zsb.plan.MainActivity" in out)
     check("minSdk 23 / targetSdk 34",
           "sdkVersion:'23'" in out and "targetSdkVersion:'34'" in out)
@@ -357,6 +372,14 @@ def main():
         check("正式候选 APK 版本与源码完全一致",
               rc == 0 and f"versionCode='{vcode}'" in out and f"versionName='{vname}'" in out)
         check("正式候选不可调试", rc == 0 and "application-debuggable" not in out)
+    if preview:
+        check("预览 APK 版本与源码完全一致",
+              rc == 0 and f"versionCode='{vcode}'" in out and f"versionName='{vname}'" in out)
+        # build_preview.py intentionally produces a separately signed debug APK
+        # for disposable emulators. It cannot replace the production package.
+        check("预览为独立调试包（不作为正式更新）",
+              rc == 0 and "application-debuggable" in out
+              and "application-label:'专升本·预览'" in out)
 
     rc, out = run([os.path.join(BT, B.EXE_AAPT), "dump", "permissions", ascii_apk])
     # 权限白名单：只为「检查更新 + 下载新版 APK + 拉起安装器」服务。
@@ -373,14 +396,27 @@ def main():
             if name:
                 used.add(name)
     extra = used - allowed
-    check("权限仅限更新用（联网/安装包）", not extra,
-          "" if not extra else "白名单外权限: %s" % sorted(extra))
+    if preview:
+        check("独立预览只保留联网权限，不可申请安装权限",
+              rc == 0 and used == {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"},
+              "" if used == {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"} else str(sorted(used)))
+    else:
+        check("权限仅限更新用（联网/安装包）", not extra,
+              "" if not extra else "白名单外权限: %s" % sorted(extra))
 
-    rc, out = run([os.path.join(BT, B.EXE_APKSIGNER), "verify", "--verbose", ascii_apk])
+    signer_args = [os.path.join(BT, B.EXE_APKSIGNER), "verify", "--verbose"]
+    if preview:
+        signer_args.append("--print-certs")
+    rc, out = run(signer_args + [ascii_apk])
     check("签名校验通过（v1+v2+v3）",
           rc == 0 and "Verifies" in out and all(
               re.search(r"Verified using v" + str(v) + r" scheme.*:\s*true", out, re.IGNORECASE)
               for v in (1, 2, 3)))
+    if preview:
+        fingerprints = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", out)
+        check("预览签名与正式证书隔离",
+              rc == 0 and "CN=Zhuansheng Preview" in out and len(fingerprints) == 1
+              and fingerprints[0].lower() != "05246ed947732bcd96b706f8ede900b1db28e523e7902c750570f5f402db122d")
 
     # dex 里该有的类
     # 注意：dexdump 不认含中文的绝对路径（实测只回 2 行就结束），
@@ -408,7 +444,9 @@ def main():
                     "FormulaView", "PlotView", "MathView", "ExprInput",
                     "Linalg", "LinalgView",
                     # 英语训练链
-                    "EngTrain", "EngView"):
+                    "EngTrain", "EngView",
+                    # 原生牌组与持久化会话
+                    "DeckBattle", "DeckSession"):
             check("dex 含 " + cls, ("com/zsb/plan/" + cls + ";") in out)
 
     # ── 3b. 数学题库必须已移除 ───────────────────────────
@@ -546,8 +584,8 @@ def main():
             man = json.load(open(man_path, encoding="utf-8"))
             man_int = int(man.get("versionInt") or 0)
             loc_int = _ver_int(vj["versionName"])
-            if candidate:
-                print("  待发布后核对：在线兜底清单版本（候选阶段保留旧清单）")
+            if candidate or preview:
+                print("  待正式发布后核对：在线兜底清单版本（候选/预览阶段保留正式清单）")
             else:
                 check("update.json 不落后于 version.json",
                       man_int >= loc_int,
@@ -566,8 +604,8 @@ def main():
                   bool(apk_url),
                   str(apk_url))
             apk_name = apk.get("name") or man.get("apkName") or ""
-            if candidate:
-                print("  待发布后核对：在线兜底清单安装包名（候选阶段不指向未发布 APK）")
+            if candidate or preview:
+                print("  待正式发布后核对：在线兜底清单安装包名（不指向未发布或预览 APK）")
             else:
                 check("update.json 记录的包就是本地这版",
                       apk_name == "zhuansheng-v%s.apk" % vj["versionName"],

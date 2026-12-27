@@ -1,0 +1,530 @@
+name: Deckbuilder native full preview
+
+on:
+  push:
+    branches:
+      - redesign/deckbuilder-native
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deckbuilder-native-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/redesign/deckbuilder-native' && github.event.deleted != true
+    name: Hosted full Android preview and all regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      apk_artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      apk_sha256: ${{ steps.build.outputs.apk_sha256 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+      JAVA_TOOL_OPTIONS: '-Duser.language=en -Duser.country=US -Dfile.encoding=UTF-8'
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      - name: Check build scope and Android SDK 34
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ -n "$(git ls-files -- assets/atlas keystore tmp/preview '*.keystore' '*.jks' '*.p12' '*.pfx')" ]; then
+            echo "::error::Private preview input or signing material must not be tracked."
+            exit 1
+          fi
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing on runner}}"
+          bt="$sdk/build-tools/34.0.0"
+          if [ ! -f "$sdk/platforms/android-34/android.jar" ] || [ ! -x "$bt/aapt2" ]; then
+            manager="$(command -v sdkmanager || true)"
+            manager="${manager:-$sdk/cmdline-tools/latest/bin/sdkmanager}"
+            "$manager" --sdk_root="$sdk" 'platforms;android-34' 'build-tools;34.0.0'
+          fi
+          for file in "platforms/android-34/android.jar" "build-tools/34.0.0/aapt" \
+              "build-tools/34.0.0/aapt2" "build-tools/34.0.0/zipalign" \
+              "build-tools/34.0.0/lib/d8.jar" "build-tools/34.0.0/lib/apksigner.jar" \
+              "build-tools/34.0.0/core-lambda-stubs.jar"; do
+            test -f "$sdk/$file" || { echo "::error::Android SDK 34 missing $file"; exit 1; }
+          done
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          java -version
+          javac -version
+          python3 --version
+
+      - name: Prepare pinned previously public full Atlas resources
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/deckbuilder-native-input"
+          mkdir -p "$input"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+            https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.59/zhuansheng-v1.5.59.apk \
+            --output "$input/zhuansheng-v1.5.59.apk"
+          python3 test/deckbuilder_preview_atlas.py prepare --baseline "$input/zhuansheng-v1.5.59.apk" --atlas-dist "$input/atlas"
+          printf 'IELTS_ATLAS_DIST=%s\n' "$input/atlas" >> "$GITHUB_ENV"
+
+      - name: Build independent full preview and verify all regression tests
+        id: build
+        run: |
+          set -euo pipefail
+          input="$RUNNER_TEMP/deckbuilder-native-input"
+          delivery="$RUNNER_TEMP/deckbuilder-native-delivery"
+          mkdir -p "$delivery"
+          # Pin the existing desktop regression runner's org.json dependency.
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+            https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar --output /tmp/json-20240303.jar
+          printf '%s  %s\n' '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' /tmp/json-20240303.jar | sha256sum --check
+          python3 build_preview.py --atlas-dist "$input/atlas"
+          version="$(python3 -c 'import json; print(json.load(open("version.json", encoding="utf-8"))["versionName"])')"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){2}$ ]]
+          apk="tmp/preview/zhuansheng-preview-v$version.apk"
+          test -f "$apk"
+          # The full legacy/native JVM suites, new DeckBattleTest, statically
+          # verified preview package, DEX, permissions, version and signature.
+          # No production signing secret, tag or publication is used.
+          python3 verify.py --preview-apk "$apk" | tee "$delivery/verify-all.log"
+          python3 verify_preview.py --atlas-dist "$input/atlas" --apk "$apk" | tee "$delivery/verify-preview.log"
+          python3 test/deckbuilder_preview_atlas.py verify \
+            --baseline "$input/zhuansheng-v1.5.59.apk" --preview "$apk" --report "$delivery/preview-report.json"
+          install -m 0644 "$apk" "$delivery/$(basename "$apk")"
+          ( cd "$delivery"; sha256sum "$(basename "$apk")" > SHA256SUMS.txt )
+          digest="$(sha256sum "$apk" | awk '{print $1}')"
+          printf 'apk_sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          {
+            printf 'Source commit: %s\nVersion: %s\nPackage: com.zsb.plan.preview\n' "$GITHUB_SHA" "$version"
+            printf 'Build: GitHub-hosted Ubuntu; independent preview debug signature (per-run)\n'
+            printf 'Scope: complete native regression suite and full static APK/Atlas verification; separate hosted device lanes exercise real UI.\n'
+            printf 'Full atlas: exact previously-public v1.5.59 bytes, no raw external asset or production signing material.\n'
+            printf 'Limit: this is an isolated preview, not the official app or an update APK.\n'
+          } > "$delivery/BUILD-INFO.txt"
+          python3 - "$delivery" "$(basename "$apk")" "$digest" <<'GATE'
+          import json, os, pathlib, re, sys
+          p = pathlib.Path(sys.argv[1]); apk = sys.argv[2]; digest = sys.argv[3]
+          expected = {apk, "SHA256SUMS.txt", "BUILD-INFO.txt", "verify-all.log", "verify-preview.log", "preview-report.json"}
+          entries = list(p.iterdir())
+          if {x.name for x in entries} != expected or any(x.is_symlink() or not x.is_file() or x.stat().st_size == 0 for x in entries):
+              raise SystemExit("Unexpected preview artifact member; upload blocked.")
+          r = json.loads((p / "preview-report.json").read_text(encoding="utf-8"))
+          assert r["source_commit"] == os.environ["GITHUB_SHA"] and r["apk_sha256"] == digest and r["apk_bytes"] == (p / apk).stat().st_size
+          assert r["package"] == "com.zsb.plan.preview" and r["production_release"] is False and r["atlas_entries"] == 37640 and r["atlas_byte_for_byte_identical"]
+          log = (p / "verify-all.log").read_text(encoding="utf-8")
+          assert re.search(r"\u68c0\u67e5\u9879\s+\d+\s+\u4e2a\uff0c\u5931\u8d25\s+0\s+\u4e2a", log)
+          assert re.search(r"\u539f\u751f\u724c\u7ec4.*[1-9]\d*\s+\u9879\u901a\u8fc7\s*/\s*0\s+\u9879\u5931\u8d25", log)
+          sensitive = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]|/home/agent/|/workspace/scratch/|(?i:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer\s+[A-Za-z0-9._-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|(?:GH_TOKEN|GITHUB_TOKEN|KEYSTORE_BASE64|KS_PASS)\s*[:=]\s*\S+)")
+          for name in expected - {apk}:
+              if sensitive.search((p / name).read_text(encoding="utf-8")):
+                  raise SystemExit("Sensitive-looking preview evidence; upload blocked.")
+          GATE
+          cmp --silent "$apk" "$delivery/$(basename "$apk")"
+          git diff --quiet HEAD -- || { echo "::error::Preview validation modified tracked files"; git diff --name-only HEAD --; exit 1; }
+          {
+            echo '### Full isolated native preview (not production)'
+            echo
+            cat "$delivery/BUILD-INFO.txt"
+            echo
+            cat "$delivery/preview-report.json"
+            echo
+            grep -E '^  .*([0-9]+ .*/ 0|[0-9]+ .*0 .*|[0-9]+.*0)' "$delivery/verify-all.log" | tail -30 || true
+            echo 'Exact same APK is used by both independent offline device lanes.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only verified full preview and regression evidence
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deckbuilder-native-full-preview-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deckbuilder-native-delivery/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  ui-smoke:
+    needs: preview
+    if: github.ref == 'refs/heads/redesign/deckbuilder-native' && github.event_name == 'push'
+    name: Hosted Android 34 ${{ matrix.lane }} acceptance
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [deck, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - name: Check out the exact tested source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Download the verified artifact from the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.preview.outputs.apk_artifact_id }}
+          path: ${{ runner.temp }}/deckbuilder-native-ui-input/
+          merge-multiple: true
+
+      - name: Check exact full APK, source commit and atlas proof
+        id: artifact_check
+        env:
+          BUILT_SHA256: ${{ needs.preview.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version="$(python3 -c 'import json; print(json.load(open("version.json", encoding="utf-8"))["versionName"])')"
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){2}$ ]]
+          apk_name="zhuansheng-preview-v$version.apk"
+          input="$RUNNER_TEMP/deckbuilder-native-ui-input"
+          cd "$input"
+          mapfile -t sums < SHA256SUMS.txt
+          test "${#sums[@]}" -eq 1
+          read -r digest file <<< "${sums[0]}"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          test "$file" = "$apk_name"
+          test -f "$apk_name"
+          sha256sum --check --strict SHA256SUMS.txt
+          grep -Fx "Source commit: $GITHUB_SHA" BUILD-INFO.txt
+          test "$digest" = "$BUILT_SHA256"
+          python3 - "$apk_name" "$digest" <<'META'
+          import json, os, pathlib, sys
+          r = json.load(open("preview-report.json", encoding="utf-8"))
+          assert r["status"] == "verified" and r["source_commit"] == os.environ["GITHUB_SHA"]
+          assert r["apk_sha256"] == sys.argv[2] and r["apk_bytes"] == pathlib.Path(sys.argv[1]).stat().st_size
+          assert r["package"] == "com.zsb.plan.preview" and r["production_release"] is False
+          assert r["atlas_entries"] == 37640 and r["atlas_byte_for_byte_identical"]
+          assert r["public_baseline_sha256"] == "9ce65d750f562186342dce4d3f229146f8f62f43ef8baf8a77bc576c881b6a6c"
+          META
+          printf 'apk=%s\nsha256=%s\n' "$input/$apk_name" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17 for Android SDK tools
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          overwrite-settings: false
+
+      - name: Provision the hosted Android emulator
+        id: provision
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          test -c /dev/kvm || { echo "::error::Hosted runner has no KVM; UI smoke not verified"; exit 2; }
+          # Only this disposable GitHub VM is changed; no host PC or release assets.
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK missing on runner}}"
+          manager="$(command -v sdkmanager || true)"
+          manager="${manager:-$sdk/cmdline-tools/latest/bin/sdkmanager}"
+          # A GitHub-hosted runner is disposable; accept the public SDK licences
+          # here, without changing any user's machine.
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'system-images;android-34;google_apis;x86_64'
+          # Ubuntu 24.04 hosted runners may omit PulseAudio's shared library.
+          # The emulator's QEMU binary requires libpulse.so.0 at load time even
+          # with -noaudio. Hosted-only OCR/Pillow are used for the native
+          # Atlas screenshot fallback; the guest remains offline.
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            libpulse0 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-pil
+          /usr/bin/python3 -c 'from PIL import Image, ImageOps; assert Image.Resampling.LANCZOS is not None'
+          languages="$(tesseract --list-langs)"
+          grep -Fxq eng <<< "$languages" && grep -Fxq chi_sim <<< "$languages" || { echo "::error::Hosted OCR language data missing"; exit 2; }
+          qemu="$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+          test -x "$qemu"
+          missing="$(ldd "$qemu" | awk '/=> not found/{print $1}' || true)"
+          if [ -n "$missing" ]; then
+            printf 'Direct QEMU loader unresolved names (launcher can supply bundled libraries):\n%s\n' "$missing" | head -n 20
+          fi
+          if grep -Fxq 'libpulse.so.0' <<< "$missing"; then
+            echo "::error::QEMU still cannot find the diagnosed PulseAudio client library"
+            exit 2
+          fi
+          "$sdk/emulator/emulator" -version
+          "$sdk/emulator/emulator" -accel-check
+          "$sdk/platform-tools/adb" version
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/platform-tools" "$sdk/emulator" >> "$GITHUB_PATH"
+
+      - name: Install exact full preview and exercise native UI offline
+        id: smoke
+        env:
+          VERIFIED_APK: ${{ steps.artifact_check.outputs.apk }}
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$GITHUB_REF" = refs/heads/redesign/deckbuilder-native
+          case "$LANE" in deck|native) ;; *) exit 2 ;; esac
+          out="$RUNNER_TEMP/deckbuilder-native-ui-evidence"
+          mkdir -p "$out"
+          sdk="$ANDROID_SDK_ROOT"
+          serial=emulator-5554
+          adb="$sdk/platform-tools/adb"
+          emulator="$sdk/emulator/emulator"
+          manager="$(command -v avdmanager || true)"
+          manager="${manager:-$sdk/cmdline-tools/latest/bin/avdmanager}"
+          log="$RUNNER_TEMP/deckbuilder-emulator-private.log"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/deckbuilder-native-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          pid=""
+          phase=avd-create
+
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            set +e
+            if [ "$rc" -ne 0 ] && [ "$phase" != ui-script ]; then
+              printf 'infra_phase=%s\n' "$phase" >> "$GITHUB_OUTPUT"
+              echo "::error::Hosted Android infrastructure failed during $phase (exit $rc)"
+              if [ -f "$log" ]; then
+                # Only bounded, filtered infrastructure diagnostics enter the job log.
+                # The complete emulator stream is not uploaded as an artifact.
+                python3 - "$log" <<'BOOTLOG'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          with p.open("rb") as f:
+              f.seek(max(0, p.stat().st_size - 65536))
+              lines = f.read().decode("utf-8", errors="replace").splitlines()
+          relevant = [line for line in lines if re.search(
+              r"error|panic|fatal|warn|invalid|space|gpu|vulkan|kvm|qemu|render|accel|boot|disk",
+              line, re.I)]
+          for line in (relevant or lines)[-30:]:
+              line = re.sub(r"(?i)(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+|Bearer\s+[A-Za-z0-9._-]+",
+                            "[redacted]", line)
+              line = re.sub(r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]\S+", "[path redacted]", line)
+              print("emulator:", line[:400])
+          BOOTLOG
+              fi
+              "$adb" devices || true
+            fi
+            if [ -n "$pid" ]; then
+              timeout 10s "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+              kill "$pid" >/dev/null 2>&1 || true
+              wait "$pid" >/dev/null 2>&1 || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          "$emulator" -version
+          df -Ph "$ANDROID_AVD_HOME"
+          available_kib="$(df -Pk "$ANDROID_AVD_HOME" | awk 'NR == 2 {print $4}')"
+          test "$available_kib" -ge 6291456 || { echo "::error::Insufficient free space for a fresh emulator"; exit 2; }
+
+          printf 'no\n' | "$manager" create avd --force --name deckbuilder-native-ci \
+            --package 'system-images;android-34;google_apis;x86_64' --device pixel_2
+          config="$ANDROID_AVD_HOME/deckbuilder-native-ci.avd/config.ini"
+          test -f "$config"
+          # Set hardware sizing through the AVD config, not ambiguous emulator
+          # CLI flags. Four GiB accommodates the full offline atlas APK.
+          python3 - "$config" <<'AVDCONFIG'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          keys = {"hw.cpu.ncore": "2", "hw.ramSize": "2048",
+                  "disk.dataPartition.size": "4096M"}
+          lines = [line for line in p.read_text(encoding="utf-8").splitlines()
+                   if line.partition("=")[0].strip() not in keys]
+          lines.extend(f"{key}={value}" for key, value in keys.items())
+          p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          AVDCONFIG
+
+          phase=adb-server
+          timeout 20s "$adb" start-server
+          "$adb" devices
+
+          phase=emulator-launch
+          # Android's current emulator documentation deprecates
+          # swiftshader_indirect; the supported software mode selects an
+          # appropriate host-independent renderer while KVM accelerates the CPU.
+          "$emulator" -avd deckbuilder-native-ci -port 5554 -no-window -noaudio -no-boot-anim \
+            -no-snapshot -accel on -gpu software -camera-back none -camera-front none \
+            > "$log" 2>&1 &
+          pid=$!
+          phase=boot
+          deadline=$((SECONDS + 360))
+          booted=0
+          count=0
+          while (( SECONDS < deadline )); do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              echo "::error::Emulator process exited before boot"
+              exit 2
+            fi
+            adb_state="$(timeout 8s "$adb" -s "$serial" get-state 2>/dev/null | tr -d '\r' || true)"
+            if [ "$adb_state" = device ]; then
+              boot="$(timeout 8s "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$boot" = 1 ]; then booted=1; break; fi
+            fi
+            if (( count % 10 == 0 )); then
+              printf 'Emulator boot wait: ADB state %s, %ss remaining\n' "${adb_state:-not-registered}" "$((deadline - SECONDS))"
+            fi
+            count=$((count + 1))
+            sleep 3
+          done
+          test "$booted" -eq 1 || { echo "::error::Emulator boot timed out; UI not verified"; exit 2; }
+          echo "Fresh Android 34 emulator boot completed."
+          phase=offline
+          "$adb" -s "$serial" shell input keyevent 82
+          "$adb" -s "$serial" shell settings put system accelerometer_rotation 0
+          "$adb" -s "$serial" shell settings put system user_rotation 0
+          "$adb" -s "$serial" shell settings put system screen_off_timeout 600000
+          "$adb" -s "$serial" shell wm size 1080x1920
+          "$adb" -s "$serial" shell wm density 420
+          # Fresh, offline Android guest: no existing accounts, sign-in, or service calls.
+          "$adb" -s "$serial" shell cmd connectivity airplane-mode enable
+          "$adb" -s "$serial" shell svc wifi disable
+          "$adb" -s "$serial" shell svc data disable
+          offline=0
+          for _ in $(seq 1 25); do
+            airplane="$("$adb" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
+            state="$("$adb" -s "$serial" shell dumpsys connectivity)"
+            if [ "$airplane" = 1 ] && grep -Eiq '^[[:space:]]*Active default network:[[:space:]]*(none|null)[[:space:]]*$' <<< "$state"; then
+              offline=1; break
+            fi
+            sleep 2
+          done
+          test "$offline" -eq 1 || { echo "::error::Offline guest condition unverified; app will not be launched"; exit 2; }
+          phase=install
+          if "$adb" -s "$serial" shell pm path com.zsb.plan.preview | grep -q '^package:'; then
+            echo "::error::Preview unexpectedly preinstalled in fresh guest"; exit 2
+          fi
+          timeout 180s "$adb" -s "$serial" install "$VERIFIED_APK"
+          package_path="$("$adb" -s "$serial" shell pm path com.zsb.plan.preview)"
+          [[ "$package_path" == package:* ]]
+          echo "Verified freshly installed preview package in offline Android 34."
+
+          # Each lane drives only a fresh preview. Exit 0 pass, 1 assertion,
+          # 2 infrastructure, 3 explicitly partial evidence. Preserve other lane.
+          phase=ui-script
+          set +e
+          /usr/bin/python3 test/game/native_deckbuilder_smoke.py --serial "$serial" --out "$out" --lane "$LANE" --apk "$VERIFIED_APK"
+          rc=$?
+          set -e
+          printf 'script_exit=%s\n' "$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      - name: Finalize restricted independent lane evidence
+        id: evidence
+        if: always() && !cancelled()
+        env:
+          LANE: ${{ matrix.lane }}
+          APK_OUTCOME: ${{ steps.artifact_check.outcome }}
+          PROVISION_OUTCOME: ${{ steps.provision.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          SMOKE_EXIT: ${{ steps.smoke.outputs.script_exit }}
+          APK_SHA256: ${{ steps.artifact_check.outputs.sha256 }}
+          INFRA_PHASE: ${{ steps.smoke.outputs.infra_phase }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/deckbuilder-native-ui-evidence"
+          mkdir -p "$out"
+          python3 - "$out" <<'GATE'
+          import hashlib, json, os, pathlib, re, struct, sys
+          p = pathlib.Path(sys.argv[1]); lane = os.environ["LANE"]
+          assert lane in ("deck", "native")
+          status = {"schema": 1, "lane": lane, "source_commit": os.environ["GITHUB_SHA"],
+                    "apk_sha256": os.environ.get("APK_SHA256") or None,
+                    "artifact_check": os.environ.get("APK_OUTCOME"),
+                    "provision_emulator": os.environ.get("PROVISION_OUTCOME"),
+                    "smoke_step": os.environ.get("SMOKE_OUTCOME"),
+                    "smoke_script_exit": os.environ.get("SMOKE_EXIT") or None,
+                    "infrastructure_phase": os.environ.get("INFRA_PHASE") or None,
+                    "coverage": "Fresh hosted Android 34 guest, exact full independent preview and actual synthetic offline input; no physical phone, user account, remote service, or all-media playback test."}
+          code = status["smoke_script_exit"]
+          status["conclusion"] = {"0": "tested_path_passed", "1": "ui_assertion_failed",
+                                  "2": "environment_unverified", "3": "partial_evidence"}.get(code, "not_completed")
+          result = p / "result.json"
+          if not result.exists():
+              if code is not None:
+                  raise SystemExit("UI script returned without its result JSON")
+              result.write_text(json.dumps({"schema": 1, "lane": lane, "source_sha": status["source_commit"],
+                  "status": "infrastructure_error", "steps": [], "screenshots": [],
+                  "unverified": [{"test": "device lane", "reason": "Hosted prerequisites did not finish"}]},
+                  indent=2), encoding="utf-8")
+          report = json.loads(result.read_text(encoding="utf-8"))
+          assert report["schema"] == 1 and report["lane"] == lane and report["source_sha"] == status["source_commit"]
+          assert isinstance(report["steps"], list) and isinstance(report["screenshots"], list) and isinstance(report["unverified"], list)
+          if code in ("0", "1", "2", "3"):
+              assert report["status"] == {"0":"pass", "1":"ui_assertion_failed", "2":"infrastructure_error", "3":"partial"}[code]
+          if code in ("0", "3"):
+              assert report.get("installed_sha256") == status["apk_sha256"] and re.fullmatch(r"[0-9a-f]{64}", status["apk_sha256"] or "")
+          if code == "0":
+              assert report["steps"] and not report["unverified"] and status["smoke_step"] == "success"
+          if report.get("installed_sha256"):
+              assert report["installed_sha256"] == status["apk_sha256"]
+          (p / "runner-status.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+          metadata = {"result.json", "runner-status.json"}; images = {}
+          sensitive = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[/\\]|/home/agent/|/workspace/scratch/|(?i:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer\s+[A-Za-z0-9._-]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|(?:GH_TOKEN|GITHUB_TOKEN|KEYSTORE_BASE64|KS_PASS)\s*[:=]\s*\S+)")
+          for item in p.iterdir():
+              if item.is_symlink() or not item.is_file() or item.stat().st_size == 0:
+                  raise SystemExit("Invalid lane evidence file; upload blocked.")
+              if item.name in metadata:
+                  if item.stat().st_size > 128 * 1024:
+                      raise SystemExit("Oversized lane JSON; upload blocked.")
+                  text = item.read_text(encoding="utf-8")
+                  if sensitive.search(text) or not isinstance(json.loads(text), dict):
+                      raise SystemExit("Sensitive or invalid lane JSON; upload blocked.")
+              elif re.fullmatch(r"(?:[0-9]{2}-[a-z0-9-]+|failure)\.png", item.name):
+                  if item.stat().st_size > 8 * 1024 * 1024:
+                      raise SystemExit("Oversized lane screen; upload blocked.")
+                  raw = item.read_bytes()
+                  if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR" or struct.unpack(">II", raw[16:24]) not in ((1080,1920),(1920,1080)):
+                      raise SystemExit("Unexpected PNG format or dimensions; upload blocked.")
+                  images[item.name] = hashlib.sha256(raw).hexdigest()
+              else:
+                  raise SystemExit("Unexpected lane evidence member; upload blocked.")
+          if len(images) > 24 or len(report["screenshots"]) != len(set(report["screenshots"])) or set(report["screenshots"]) != set(images):
+              raise SystemExit("Screenshot cap or report mismatch; upload blocked.")
+          if code == "0" and not images:
+              raise SystemExit("Passing lane has no actual screen evidence")
+          for burst in report.get("motion_evidence", []):
+              assert lane == "deck" and isinstance(burst.get("event"), str) and len(burst.get("frames", [])) <= 3
+              for f in burst.get("frames", []):
+                  assert f["file"] in images and f["sha256"] == images[f["file"]] and isinstance(f["after_input_ms"], int) and f["after_input_ms"] >= 0
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Hosted native acceptance: {lane}\n\nResult: {status['conclusion']}\n\n")
+              summary.write(f"Observed steps: {len(report['steps'])}; restricted actual screenshots: {len(images)}; unverified items: {len(report['unverified'])}.\n\n")
+              summary.write(status["coverage"] + "\n")
+          GATE
+
+      - name: Upload restricted actual lane evidence
+        if: always() && !cancelled() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deckbuilder-native-${{ matrix.lane }}-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deckbuilder-native-ui-evidence/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
