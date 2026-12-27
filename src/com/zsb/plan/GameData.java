@@ -52,6 +52,14 @@ public class GameData {
     /** 同义组键 → 该组全部词形。 */
     public final Map<String, List<String>> groupWords = new HashMap<>();
     private final Map<String, GCard> byId = new HashMap<>();
+    private final Map<String, String> adverbEffects = new HashMap<>();
+
+    /** Mechanism cards may share spelling/IDs with ordinary words: never replace word lookup. */
+    public String adverbEffect(GCard c) {
+        if (c == null || !c.isAdverb() || !adverbs.contains(c)) return "";
+        String fx = adverbEffects.get(c.id);
+        return fx == null ? "" : fx;
+    }
 
     public int playerHp = 80;
     public int handSize = 5;
@@ -130,7 +138,9 @@ public class GameData {
                 GCard g = new GCard(o.optString("id"),
                         o.optString("en"), o.optString("cn"), "adv",
                         GCard.KIND_ADVERB, o.optString("desc"));
-                adverbs.add(g); byId.put(g.id, g);
+                adverbs.add(g);
+                adverbEffects.put(g.id, o.optString("fx", ""));
+                if (!byId.containsKey(g.id)) byId.put(g.id, g);
             }
 
             JSONArray sp = root.optJSONArray("specials");

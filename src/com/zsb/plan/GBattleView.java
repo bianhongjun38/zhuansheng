@@ -7,6 +7,9 @@ import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.HapticFeedbackConstants;
+import android.graphics.Rect;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -48,7 +51,23 @@ public class GBattleView extends LinearLayout {
 
     private GBattle battle;
     private GSprite sprite;
-    private LinearLayout handRow, optRow;
+    private LinearLayout handRow, optRow, quizBox;
+    private FrameLayout tableFrame;
+    private View arenaTarget;
+    private TextView dropTarget, dragGhost, pileButton;
+    private GCard selected;
+    private GQuiz.Q challengeCache;
+    private final java.util.IdentityHashMap<GCard,GQuiz.Q> cardQuestions = new java.util.IdentityHashMap<>();
+    private final java.util.IdentityHashMap<GCard,GQuiz.Q> overloadQuestions = new java.util.IdentityHashMap<>();
+    private int viewEpoch = 0;
+    private boolean interactionLocked = false, detached = false;
+    private Runnable unlockAction;
+    private View gestureCard;
+    private Runnable armDrag;
+    private GStore.BattleResult terminalResult;
+    private GStore.Battle terminalProposal;
+    private int proposalGold, proposalMaxHp, proposalHp;
+    private String proposalSpecial = "", proposalItem = "";
     private ScrollView battleScroll;
     private TextView handHeading, tvEnergy, tvTurn, logButton, tvEnemyName;
     private ProgressBar enemyHealth;
@@ -133,18 +152,25 @@ public class GBattleView extends LinearLayout {
 
     private void build() {
         FrameLayout frame = new FrameLayout(getContext());
+        tableFrame = frame;
         battleScroll = new ScrollView(getContext());
         battleScroll.setFillViewport(true);
         battleScroll.setClipToPadding(false);
         LinearLayout column = new LinearLayout(getContext());
         column.setOrientation(VERTICAL);
-        column.setPadding(dp(16), dp(4), dp(16), dp(16));
+        column.setPadding(dp(12), dp(4), dp(12), dp(16));
         battleScroll.addView(column);
         frame.addView(battleScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         addView(frame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout top = panel();
+        arenaTarget = top;
+        GradientDrawable arenaBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF142D35, 0xFF101A27, 0xFF172D30});
+        arenaBg.setCornerRadius(dp(15));
+        arenaBg.setStroke(dp(1), 0xFF36545D);
+        top.setBackground(arenaBg);
         LinearLayout arena = new LinearLayout(getContext());
         arena.setGravity(Gravity.CENTER_VERTICAL);
         arena.setClipChildren(false);
@@ -167,7 +193,7 @@ public class GBattleView extends LinearLayout {
 
         sprite = new GSprite(getContext());
         sprite.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams spriteSize = new LinearLayout.LayoutParams(dp(86), dp(86));
+        LinearLayout.LayoutParams spriteSize = new LinearLayout.LayoutParams(dp(100), dp(104));
         spriteSize.leftMargin = dp(8);
         arena.addView(sprite, spriteSize);
         top.addView(arena);
@@ -219,16 +245,33 @@ public class GBattleView extends LinearLayout {
         report.addView(logButton);
         column.addView(report);
 
-        optRow = panel();
-        ((LinearLayout.LayoutParams) optRow.getLayoutParams()).topMargin = dp(6);
-        column.addView(optRow);
-
+        quizBox = panel();
+        quizBox.setVisibility(GONE);
+        column.addView(quizBox);
+        LinearLayout trayHead = new LinearLayout(getContext());
+        trayHead.setGravity(Gravity.CENTER_VERTICAL);
         handHeading = StudyUI.text(getContext(), "", 15, C_FG, true);
-        handHeading.setPadding(0, dp(10), 0, dp(5));
-        column.addView(handHeading);
+        handHeading.setPadding(0, dp(6), 0, dp(6));
+        trayHead.addView(handHeading, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pileButton = StudyUI.button(getContext(), "弃牌", C_BG3, C_FG2);
+        pileButton.setMinHeight(dp(44));
+        pileButton.setTextSize(12);
+        pileButton.setOnClickListener(v -> showDiscard());
+        trayHead.addView(pileButton);
+        column.addView(trayHead);
         handRow = new LinearLayout(getContext());
         handRow.setOrientation(VERTICAL);
+        handRow.setClipChildren(false);
+        handRow.setClipToPadding(false);
         column.addView(handRow);
+
+        // Primary controls remain reachable below the independently scrolling battlefield.
+        optRow = new LinearLayout(getContext());
+        optRow.setOrientation(VERTICAL);
+        optRow.setPadding(dp(12), dp(5), dp(12), dp(5));
+        optRow.setBackground(round(0xFF13282F, 12, 0xFF36545D));
+        addView(optRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         keptBox = new LinearLayout(getContext());
         keptBox.setOrientation(VERTICAL);
@@ -242,6 +285,23 @@ public class GBattleView extends LinearLayout {
         flashView.setVisibility(GONE);
         frame.addView(flashView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dropTarget = tv("将词牌拖到这里施放", 15, C_FG);
+        dropTarget.setGravity(Gravity.CENTER);
+        dropTarget.setBackground(round(0xFF244A4E, 12, C_PURPLE));
+        dropTarget.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        dropTarget.setVisibility(GONE);
+        FrameLayout.LayoutParams target = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(66), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        target.setMargins(dp(12), dp(8), dp(12), 0);
+        frame.addView(dropTarget, target);
+        dragGhost = tv("", 14, C_FG);
+        dragGhost.setGravity(Gravity.CENTER);
+        dragGhost.setTypeface(Typeface.DEFAULT_BOLD);
+        dragGhost.setBackground(round(0xF0325A5E, 10, C_PURPLE));
+        dragGhost.setElevation(dp(12));
+        dragGhost.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        dragGhost.setVisibility(GONE);
+        frame.addView(dragGhost, new FrameLayout.LayoutParams(dp(116), dp(52), Gravity.TOP | Gravity.LEFT));
     }
 
     private LinearLayout panel() {
@@ -277,7 +337,7 @@ public class GBattleView extends LinearLayout {
     }
 
     // ── 排行榜埋点 ────────────────────────────────────────
-    /** 本场战斗的起点快照。结束时算增量，不能直接读累计值 —— 
+    /** 本场战斗的起点快照。结束时算增量，不能直接读累计值 ——
      *  否则一台手机玩了一整月的累计数会一次性算到今天头上。 */
     /** 本场是否已经结算过。render() 每帧都会调 showEnd，没有它就会反复发金币。 */
     private boolean endShown;
@@ -290,16 +350,29 @@ public class GBattleView extends LinearLayout {
     // ── 开始战斗 ─────────────────────────────────────────
 
     public void start(GameData.Enemy e) {
+        clearDrag();
+        if (unlockAction != null) removeCallbacks(unlockAction);
+        interactionLocked = false;
+        detached = false;
+        clearQuestions();
+        selected = null; pending = null; pendingQ = null; overloadIndex = -1;
         battle = new GBattle(data, e, rnd, store);
+        battle.setManualTurnEnd(true);
         sprite.load(e == null ? "mists" : e.sprite);
         sprite.play("idle");
-        endShown = false;               // 新一场，允许再结算一次
-        hideOverlay();                  // 上一场可能留着战报浮层，别带到这一场
+        terminalResult = null; terminalProposal = null;
+        proposalSpecial = proposalItem = ""; proposalGold = 0;
+        endShown = false;
+        hideOverlay();
+        log.clear();
+        flash = "";
+        enemySpeak(null);
         bpT0 = System.currentTimeMillis();
         bpRight0 = store.right();
         bpWrong0 = store.wrong();
         bpGold0 = store.gold();
-        bpRev = Long.toString(bpT0, 36) + "-" + Integer.toString(rnd.nextInt(1 << 20), 36);
+        bpRev = store.battleId();
+        hpTrail = -1f;
         render();
     }
 
@@ -307,118 +380,121 @@ public class GBattleView extends LinearLayout {
 
     private void render() {
         if (battle == null) return;
-
+        viewEpoch++;
+        clearDrag();
+        if (selected != null && !battle.hand.contains(selected)) selected = null;
         tvEnemyName.setText(battle.enemy == null ? "对手" : battle.enemy.name);
+        tvEnemyName.setContentDescription("攻击目标 · " + tvEnemyName.getText());
         tvEnemyHp.setText("生命 " + Math.max(0, battle.enemyHp) + " / " + battle.enemyMaxHp);
+        tvEnemyHp.setContentDescription("敌人生命 " + Math.max(0,battle.enemyHp) + "/" + battle.enemyMaxHp);
         enemyHealth.setMax(Math.max(1, battle.enemyMaxHp));
-        enemyHealth.setProgress(battle.enemyHp);
+        enemyHealth.setProgress(Math.max(0, battle.enemyHp));
         String skill = GameData.skillName(battle.enemySkill);
         tvSkill.setVisibility(skill.isEmpty() ? GONE : VISIBLE);
         tvSkill.setText(skill + " · " + GameData.skillHint(battle.enemySkill));
-
         tvPlayerHp.setText(Math.max(0, battle.playerHp) + " / " + battle.playerMaxHp);
+        tvPlayerHp.setContentDescription("玩家生命 " + Math.max(0,battle.playerHp) + "/" + battle.playerMaxHp);
         tvPlayerHp.setTextColor(battle.playerHp * 100 < battle.playerMaxHp * 30 ? C_RED : C_FG);
         tvEnergy.setText(battle.energy + " / " + battle.energyMax);
-        tvEnergy.setTextColor(C_PURPLE);
+        tvEnergy.setContentDescription("能量 " + battle.energy + "/" + battle.energyMax);
+        tvEnergy.setTextColor(battle.energy > 0 ? C_PURPLE : C_FG3);
         tvTurn.setText(String.valueOf(battle.turn));
+        tvTurn.setContentDescription("回合 " + battle.turn);
         syncHpBar();
-
-        // 敌人意图：必须说真话。
-        //
-        // 引擎的实际节奏是 endTurn() 里先 enemyCharge++ 再比较，
-        // 所以 chargeNeed=1 的怪每回合结束必打，chargeNeed=2 的隔回合打。
-        // 原来这里写死"下回合攻击（还需 N 回合）"：普通怪永远显示还需 1 回合，
-        // 玩家以为还能安全过一回合，结果结束回合立刻挨打 —— 预告和实际不符。
-        //
-        // left = 距离下次攻击还差几次 endTurn。left==1 就是【本回合结束时】打，
-        // 必须明确写"本回合"，让玩家知道现在就该做防御决策。
-        if (battle.enemy != null) {
-            int left = battle.enemyChargeNeed - battle.enemyCharge;
-            if (left < 1) left = 1;
-            int atk = enemyAtk();
-            if (left <= 1) {
-                tvIntent.setText("回合结束时攻击 · " + atk + " 伤害");
-                tvIntent.setTextColor(C_RED);
-            } else {
-                tvIntent.setText("蓄力 " + (left - 1) + " 回合 · " + atk + " 伤害");
-                tvIntent.setTextColor(C_AMBER);
-            }
-        }
-
-        // 共鸣槽提示：跨回合保留，告诉玩家"再打一张同义词就暴击"
+        GBattle.EnemyIntent intent = battle.enemyIntent();
+        tvIntent.setText(intentText(intent));
+        tvIntent.setTextColor(intent.willAttack && !intent.shielded ? C_RED : intent.interrupted || intent.shielded ? C_TEAL : C_AMBER);
         renderResonance();
-
-        // 战报条优先显示最近一次操作结果，其次才是引擎消息
         String line = flash != null && !flash.isEmpty() ? flash : battle.lastMsg;
-        if (line == null) line = "";
-        tvMsg.setText(line.isEmpty() ? "选择本回合的行动。" : line);
+        tvMsg.setText(pendingQ != null ? "认真作答，答对后卡牌生效。"
+                : line == null || line.isEmpty() ? "选牌，阅读效果，再施放。" : line);
+        logButton.setEnabled(pendingQ == null && !interactionLocked);
         logButton.setContentDescription("打开战报，" + log.size() + " 条记录");
         renderHand();
-        renderOptions();
+        if (battle.over()) {
+            quizBox.removeAllViews(); quizBox.setVisibility(GONE);
+            showEnd(battle.won());
+        } else renderOptions();
         if (pendingQ != lastRenderedQuestion) {
             lastRenderedQuestion = pendingQ;
-            battleScroll.post(() -> battleScroll.scrollTo(0, 0));
+            if (pendingQ != null) {
+                final int epoch = viewEpoch;
+                quizBox.post(() -> {
+                    if (epoch == viewEpoch && pendingQ != null) battleScroll.scrollTo(0, Math.max(0, quizBox.getTop() - dp(8)));
+                });
+            }
         }
+    }
 
-        if (battle.phase == GBattle.PHASE_WIN) {
-            // 胜利时怪物死亡，定格在最后一帧（fallback=null 不回待机）
-            sprite.play("death", null);
-            showEnd(true);
-        } else if (battle.phase == GBattle.PHASE_LOSE) {
-            // 玩家战败，怪物还活着，播个攻击动作收尾
-            sprite.play("attack");
-            showEnd(false);
-        }
+    private String intentText(GBattle.EnemyIntent intent) {
+        if (battle.over()) return battle.won() ? "已击败" : "本场结束";
+        if (intent.interrupted) return "本回合敌人不行动 · 打断/术式";
+        if (intent.willAttack && intent.shielded) return "本回合攻击 " + intent.damage + " · 护盾全部抵消";
+        if (intent.willAttack) return "本回合攻击 · " + intent.damage + " 伤害";
+        return "蓄力 · 还需 " + (intent.chargeRemaining - 1) + " 回合";
     }
 
     private void renderHand() {
         handRow.removeAllViews();
-        handHeading.setText("手牌 · " + battle.hand.size() + " 张");
-        int columns = getResources().getDisplayMetrics().widthPixels >= dp(390) ? 3 : 2;
+        handHeading.setText("手牌 " + battle.hand.size() + " · 保留 " + battle.kept.size());
+        pileButton.setText("弃牌 " + battle.discard.size());
+        pileButton.setEnabled(!interactionLocked && !detached && pendingQ == null);
+        pileButton.setContentDescription("查看本场弃牌 " + battle.discard.size() + " 张");
+        // Legacy option challenge has only one in-hand spelling: conceal all hand spellings.
+        if (pendingQ != null && pendingQ.mode == 3 && pendingQ.options != null) {
+            keptBox.setVisibility(GONE);
+            handHeading.setText("作答后恢复手牌");
+            handRow.addView(tv("先独立选出正确词义对应的单词。",12,C_FG2));
+            return;
+        }
+        int columns = getResources().getDisplayMetrics().widthPixels >= dp(395) ? 3 : 2;
         LinearLayout row = null;
         for (int i = 0; i < battle.hand.size(); i++) {
             if (i % columns == 0) {
                 row = new LinearLayout(getContext());
-                row.setPadding(0, 0, 0, dp(7));
+                row.setPadding(0, dp(3), 0, dp(7));
+                row.setClipChildren(false); row.setClipToPadding(false);
                 row.setWeightSum(columns);
                 handRow.addView(row);
             }
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
             if (i % columns != columns - 1) size.rightMargin = dp(7);
             row.addView(cardView(battle.hand.get(i), true), size);
         }
         if (battle.hand.isEmpty()) {
-            TextView t = tv("手牌空了", 12, C_FG3);
-            t.setPadding(dp(8), dp(20), 0, 0);
+            TextView t = tv("手牌已空 · 结束回合后从词库补牌", 12, C_FG3);
+            t.setPadding(dp(8), dp(14), 0, dp(14));
             handRow.addView(t);
         }
         renderKept();
     }
 
-    /**
-     * 保牌区：把已保下来的牌单独画一遍。
-     *
-     * ── 为什么要显示释义注释 ──────────────────────────────
-     *
-     * 保牌是「花 2 能量把这张牌留到下一回合」，玩家做这个决定前需要
-     * 确认自己留的到底是什么。但卡面上**故意不印中文释义**（那会把考题
-     * 答案印在题面上，见 cardView 的注释）—— 于是保完的牌只剩一个
-     * 光秃秃的英文单词，和手牌里那些待考的牌长得一模一样，
-     * 玩家既看不出这是"已保住"的，也确认不了自己保对了没有。
-     *
-     * 解决方式与「◆僻义N」一致：在单词下方加一行小字注释。
-     * 这里是安全窗口 —— 已经保下来的牌**不可能再出题**（keep() 时它
-     * 已从 hand 移出，出题只从 hand 里挑），所以显示释义不会泄题。
-     */
+    private void showDiscard() {
+        if (interactionLocked || detached || pendingQ != null) return;
+        ScrollView scroll = new ScrollView(getContext());
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(VERTICAL);
+        column.setPadding(dp(14), dp(10), dp(14), dp(10));
+        scroll.addView(column);
+        column.addView(actionTitle("本场弃牌 · " + battle.discard.size()));
+        column.addView(tv("下回合按词库抽样补牌；并非固定抽牌堆。保留牌不参加重洗。", 12, C_FG2));
+        for (int i = battle.discard.size() - 1; i >= 0; i--) {
+            GCard c = battle.discard.get(i);
+            TextView t = tv(c.en + (c.isAdverb() ? " · 术式" : " · " + c.pos), 14, C_FG);
+            t.setPadding(0, dp(6), 0, dp(6));
+            column.addView(t);
+        }
+        column.addView(smallBtn("关闭", this::hideOverlay));
+        showOverlay(scroll);
+    }
+
+
     private void renderKept() {
         if (keptBox == null) return;
         if (battle == null || battle.kept.isEmpty()) {
             keptBox.setVisibility(GONE);
             return;
         }
-
-        keptRow.removeAllViews();
 
         TextView head = tv("🛡 已保 " + battle.kept.size() + " 张 · 下回合回手（不参与洗牌）",
                 10.5f, C_TEAL);
@@ -470,17 +546,10 @@ public class GBattleView extends LinearLayout {
         en.setMaxLines(1);
         box.addView(en);
 
-        // 释义注释：单词正下方。与「◆僻义N」同样的位置语言 ——
-        // 主信息在上、补充信息在下，玩家扫一眼就知道这张是什么。
-        String sense = c.isWord() ? GQuiz.firstSensePublic(c.cn) : c.desc;
-        if (sense == null) sense = "";
-        sense = sense.trim();
-        if (!sense.isEmpty()) {
-            TextView cn = tv(sense, 10, C_FG2);
-            cn.setPadding(0, dp(2), 0, 0);
-            cn.setMaxLines(2);
-            box.addView(cn);
-        }
+        // Retained words must not leak the answer to a live question.
+        TextView locked = tv("已锁定 · 下回合回手", 10, C_FG2);
+        locked.setPadding(0, dp(2), 0, 0);
+        box.addView(locked);
 
         if (c.pos != null && !c.pos.isEmpty()) {
             TextView pos = tv(c.pos, 9, C_FG3);
@@ -490,89 +559,178 @@ public class GBattleView extends LinearLayout {
         return box;
     }
 
-    /**
-     * 卡面。**故意不显示中文释义** —— 那等于把考题的答案印在题面上，
-     * 正确答案看到「marsh / n / 沼泽」时已经知道该选什么了。
-     * 释义改在答完之后由战报条给出（见 flashResult / showLog）。
-     */
     private View cardView(final GCard c, boolean clickable) {
-        LinearLayout box = new LinearLayout(getContext());
-        box.setOrientation(VERTICAL);
-        box.setPadding(dp(9), dp(9), dp(9), dp(9));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(11));
-        g.setColor(c.isAdverb() ? StudyUI.GREEN_SURFACE : C_BG2);
-        // 多义项词（熟词僻义候选）用紫色粗描边标出来。这是「这张牌可以过载」
-        // 的唯一视觉线索 —— 不标的话玩家永远不知道哪张牌值得赌，
-        // 机制等于不存在。描边宽 2dp 而不是 1dp，才在深色底上看得出来。
-        boolean overloadable = c.canOverload();
-        if (overloadable) {
-            g.setStroke(dp(2), C_PURPLE);
-        } else {
-            g.setStroke(dp(1), c.isAdverb() ? C_PURPLE : C_LINE);
-        }
-        box.setBackground(g);
+        boolean allowed = clickable && cardInteractive(c);
+        boolean keeping = battle.phase == GBattle.PHASE_KEEP;
+        StringBuilder badge = new StringBuilder();
+        if (battle.linksResonance(c)) badge.append("共鸣 ");
+        else if (battle.linksChain(c)) badge.append("连锁 ");
+        if (c.canOverload()) badge.append("过载 ");
+        if (GBattle.isReWord(c)) badge.append("重铸 ");
+        if (c.isWord() && !keeping && !battle.attackBlocked())
+            badge.append("基伤 ").append(battle.baseStrikeDamage());
+        int cost = keeping ? 0 : battle.cardCost(c);
+        TowerCardView card = new TowerCardView(getContext(), c, cost, badge.toString().trim(),
+                c.isAdverb() ? battle.modifierText(c) : "", selected == c, allowed);
+        if (!allowed) { card.setClickable(false); return card; }
+        final int epoch = viewEpoch;
+        card.setFocusable(true);
+        card.setOnClickListener(v -> {
+            if (!currentCard(c, epoch)) return;
+            selected = selected == c ? null : c;
+            render();
+        });
+        installDrag(card, c, epoch);
+        return card;
+    }
 
-        box.setMinimumHeight(dp(56));
+    private boolean cardInteractive(GCard c) {
+        if (detached || interactionLocked || battle.over() || c == null || !battle.hand.contains(c)) return false;
+        if (battle.phase == GBattle.PHASE_KEEP) return battle.keptNow < data.keepLimit;
+        if (pendingQ != null) return pendingQ.options == null && c.isWord() && battle.canPlayCard(c);
+        return battle.canPlayCard(c);
+    }
 
-        TextView en = tv(c.en, 13.5f, C_FG);
-        en.setTypeface(Typeface.DEFAULT_BOLD);
-        box.addView(en);
+    private boolean currentCard(GCard c, int epoch) { return epoch == viewEpoch && cardInteractive(c); }
 
-        TextView sub = tv(c.isAdverb() ? "副词·机制" : c.pos, 10, C_FG3);
-        sub.setPadding(0, dp(1), 0, dp(3));
-        box.addView(sub);
-
-        // 僻义过载标记 + 重铸标记。两个都是「这张牌有额外玩法」的提示，
-        // 挤在同一行显示，避免卡面被撑高后一屏放不下。
-        StringBuilder tag = new StringBuilder();
-        if (overloadable) tag.append("◆僻义").append(c.senseCount());
-        if (GBattle.isReWord(c)) {
-            if (tag.length() > 0) tag.append(" ");
-            tag.append("♻re-");
-        }
-        if (tag.length() > 0) {
-            TextView badge = tv(tag.toString(), 9.5f, C_PURPLE);
-            badge.setTypeface(Typeface.DEFAULT_BOLD);
-            badge.setPadding(0, 0, 0, dp(2));
-            box.addView(badge);
-        }
-
-        // 副词是机制牌，按名字选就行，不考释义，所以保留效果说明
-        if (c.isAdverb() && c.desc != null && !c.desc.isEmpty()) {
-            TextView cn = tv(c.desc, 11, C_FG2);
-            cn.setMaxLines(3);
-            box.addView(cn);
-        }
-
-        // 同义提示：和上一张同义则标出来
-        if (battle != null && battle.lastPlayed != null
-                && data.synonym(battle.lastPlayed.id, c.id)) {
-            TextView tip = tv("连锁 ×" + (battle.chain + 1), 10, C_TEAL);
-            tip.setPadding(0, dp(4), 0, 0);
-            box.addView(tip);
-        }
-
-        if (clickable && pendingQ != null && (pendingQ.options == null || c.isAdverb())) {
-            // 敌人已经出题：点牌即作答。答对打出这张，答错弃掉这张。
-            box.setOnClickListener(v -> answerCard(c));
-        } else if (clickable && battle.phase == GBattle.PHASE_PLAY && c.isAdverb()) {
-            // 副词是机制牌，不参与词义考核。手牌里全是副词时出不了题（pendingQ
-            // 为 null），这时副词必须还能直接打出去，否则整手牌是点不动的死牌。
-            box.setOnClickListener(v -> resolveAdverb(c));
-        } else if (clickable && battle.phase == GBattle.PHASE_KEEP) {
-            box.setOnClickListener(v -> {
-                if (battle.keep(c)) {
-                    battle.lastMsg = "已保：" + c.en;
-                    render();
+    private void installDrag(final View card, final GCard c, final int epoch) {
+        final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        card.setOnTouchListener(new View.OnTouchListener() {
+            float downX, downY;
+            int pointer = -1;
+            boolean armed, dragging, moved, cancelled;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (!currentCard(c, epoch)) return true;
+                        clearDrag();
+                        pointer = e.getPointerId(0);
+                        downX = e.getRawX(); downY = e.getRawY();
+                        armed = dragging = moved = cancelled = false;
+                        v.setPressed(true);
+                        gestureCard = v;
+                        armDrag = () -> {
+                            if (gestureCard != v || moved || cancelled || !currentCard(c, epoch) || !v.isAttachedToWindow()) return;
+                            armed = true;
+                            v.getParent().requestDisallowInterceptTouchEvent(true);
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                            dropTarget.setText(battle.phase == GBattle.PHASE_KEEP ? "拖到此处保留"
+                                    : pendingQ != null ? "拖到此处提交答案" : "拖到此处施放");
+                            dropTarget.setBackground(round(0xFF244A4E,12,C_PURPLE));
+                            dropTarget.setVisibility(VISIBLE);
+                        };
+                        v.postDelayed(armDrag, 190L);
+                        return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        cancelled = true; clearDrag(); return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (gestureCard != v || cancelled || pointer < 0 || e.findPointerIndex(pointer) < 0 || !currentCard(c, epoch)) {
+                            clearDrag(); return true;
+                        }
+                        float dx = e.getRawX()-downX, dy = e.getRawY()-downY;
+                        if (Math.abs(dx)>slop || Math.abs(dy)>slop) moved=true;
+                        if (!armed) {
+                            if (moved && armDrag != null) v.removeCallbacks(armDrag);
+                            return true;
+                        }
+                        if (moved) { dragging=true; moveGhost(c,e.getRawX(),e.getRawY()); }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        boolean drop=gestureCard==v && dragging && !cancelled && currentCard(c,epoch)
+                                && (containsPoint(dropTarget,e.getRawX(),e.getRawY())
+                                || containsPoint(arenaTarget,e.getRawX(),e.getRawY()));
+                        boolean tap=gestureCard==v && !dragging && !moved && !cancelled && currentCard(c,epoch);
+                        clearDrag(); pointer=-1;
+                        if (drop) commitCard(c,epoch,false);
+                        else if (tap) v.performClick();
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        cancelled=true; pointer=-1; clearDrag(); return true;
+                    default: return true;
                 }
-            });
+            }
+        });
+    }
+
+    private boolean containsPoint(View v, float x, float y) {
+        if (v == null || !v.isShown()) return false;
+        Rect rect = new Rect();
+        if (!v.getLocalVisibleRect(rect)) return false;
+        int[] loc = new int[2]; v.getLocationOnScreen(loc);
+        rect.offset(loc[0],loc[1]);
+        return rect.contains((int)x,(int)y);
+    }
+
+    private void moveGhost(GCard c,float x,float y) {
+        int[] location=new int[2]; tableFrame.getLocationOnScreen(location);
+        dragGhost.setText(c.en);
+        dragGhost.setTranslationX(x-location[0]-dp(58));
+        dragGhost.setTranslationY(y-location[1]-dp(26));
+        dragGhost.setVisibility(VISIBLE);
+        boolean in=containsPoint(dropTarget,x,y)||containsPoint(arenaTarget,x,y);
+        dropTarget.setBackground(round(in?0xFF416B5D:0xFF244A4E,12,C_PURPLE));
+    }
+
+    private void clearDrag() {
+        if (gestureCard!=null) {
+            if (armDrag!=null) gestureCard.removeCallbacks(armDrag);
+            gestureCard.setPressed(false);
+            if (gestureCard.getParent()!=null) gestureCard.getParent().requestDisallowInterceptTouchEvent(false);
         }
-        if (box.isClickable()) {
-            box.setFocusable(true);
-            box.setForeground(StudyUI.touch(getContext(), Color.TRANSPARENT, 11, 0));
+        gestureCard=null; armDrag=null;
+        if (dropTarget!=null) dropTarget.setVisibility(GONE);
+        if (dragGhost!=null) dragGhost.setVisibility(GONE);
+    }
+
+    private void commitCard(GCard c,int epoch,boolean overload) {
+        if (!currentCard(c,epoch)) return;
+        if (battle.phase==GBattle.PHASE_KEEP) {
+            if (battle.keep(c)) {
+                selected=null; flash="锁定 "+c.en+" · 下回合回手";
+                addLog(flash,C_TEAL); render();
+            }
+        } else if (pendingQ!=null && pendingQ.options==null) answerCard(c);
+        else if (c.isAdverb()) resolveAdverb(c);
+        else openCardQuestion(c,overload);
+    }
+
+    private boolean hasPlayableCard() {
+        for (GCard c:battle.hand) if (battle.canPlayCard(c)) return true;
+        return false;
+    }
+
+    private void clearQuestions() {
+        challengeCache=null; cardQuestions.clear(); overloadQuestions.clear();
+    }
+
+    private void openCardQuestion(GCard c,boolean overload) {
+        if (pendingQ!=null || !battle.canPlayCard(c) || !c.isWord()) return;
+        java.util.IdentityHashMap<GCard,GQuiz.Q> cache=overload?overloadQuestions:cardQuestions;
+        GQuiz.Q q=cache.get(c);
+        if(q==null) {
+            q=overload?quiz.makeOverload(c):quiz.makeForCard(c);
+            if(q!=null) cache.put(c,q);
         }
-        return box;
+        if(q==null) {
+            flash=overload?"这张牌没有可验证的僻义题":"这张牌暂时没有无歧义释义题，可选敌方挑战";
+            render(); return;
+        }
+        selected=null; pendingQ=q; pending=c;
+        enemySpeak(null);
+        sprite.play("cast"); render();
+    }
+
+    /** Cancel is neutral: cached question and resources remain unchanged. */
+    public boolean cancelInteraction() {
+        if(dialog!=null){hideOverlay();return true;}
+        if(gestureCard!=null){clearDrag();return true;}
+        if(pendingQ!=null) {
+            selected=pendingQ.mode==GQuiz.MODE_CARD_MEANING||pendingQ.mode==4?pendingQ.card:null;
+            pendingQ=null;pending=null;overloadIndex=-1;
+            render();return true;
+        }
+        if(selected!=null){selected=null;render();return true;}
+        return false;
     }
 
     // ── 阶段按钮 ─────────────────────────────────────────
@@ -601,7 +759,9 @@ public class GBattleView extends LinearLayout {
             if (found == null) continue;
             final GameData.Item item = found;
             parent.addView(smallBtn("🎒 " + item.nameEn + " — " + item.desc, () -> {
+                hideOverlay();
                 if (battle.useItem(item.id)) {
+                    clearQuestions(); selected=null;
                     flash = "🎒 已使用【" + item.nameEn + "】" + item.desc;
                     addLog(flash, C_AMBER);
                 } else {
@@ -623,6 +783,7 @@ public class GBattleView extends LinearLayout {
     private void addUltimateButton(LinearLayout parent) {
         if (battle == null || !battle.canUltimate()) return;
         parent.addView(smallBtn("✨ 终极 — 本回合伤害 ×3（每层一次）", () -> {
+            hideOverlay();
             if (battle.fireUltimate()) {
                 flash = "✨ 终极发动：本回合伤害 ×3";
                 addLog(flash, C_AMBER);
@@ -632,52 +793,74 @@ public class GBattleView extends LinearLayout {
     }
 
     private void renderOptions() {
-        optRow.removeAllViews();
-        if (pendingQ != null) { renderQuiz(); return; }
-
-        switch (battle.phase) {
-            case GBattle.PHASE_CHOOSE:
-                optRow.addView(actionTitle("本回合行动"));
-                optRow.addView(bigBtn("答题攻击", C_PURPLE, () -> {
-                    battle.chooseAttack();
-                    askQuestion();
-                    render();
-                }));
-                addSecondaryActions(optRow, keepButton(), smallBtn("直接攻击",
-                        this::attackDirect));
-                addItemBar(optRow);
-                break;
-
-            case GBattle.PHASE_PLAY:
-                optRow.addView(actionTitle("本回合行动"));
-                if (battle.hand.isEmpty()) {
-                    optRow.addView(tv("手牌已打完，可以结束回合。", 13, C_FG2));
-                } else if (!hasQuizableCard()) {
-                    optRow.addView(tv("点手牌使用副词，或结束回合。", 13, C_FG2));
-                }
-                if (canAttackByEnergy() && hasQuizableCard()) {
-                    optRow.addView(bigBtn("继续答题攻击 · 1 能量", C_PURPLE, () -> {
-                        askQuestion();
-                        render();
-                    }));
-                }
-                addSecondaryActions(optRow, keepButton(), smallBtn("结束回合", this::advanceTurn));
-                addItemBar(optRow);
-                addUltimateButton(optRow);
-                break;
-
-            case GBattle.PHASE_KEEP:
-                optRow.addView(actionTitle("选择下回合保留的手牌"));
-                optRow.addView(tv("点选手牌，最多保留 " + data.keepLimit + " 张。", 13, C_FG2));
-                optRow.addView(bigBtn("确认保牌 · " + battle.keptNow + " / " + data.keepLimit,
-                        C_PURPLE, () -> { battle.endKeep(); render(); }));
-                break;
-
-            default:
-                optRow.setVisibility(GONE);
-                return;
-        }
+        optRow.removeAllViews(); quizBox.removeAllViews(); quizBox.setVisibility(GONE);
         optRow.setVisibility(VISIBLE);
+        TextView status=StudyUI.text(getContext(),"回合 "+battle.turn+"   ·   能量 "+battle.energy+"/"+battle.energyMax
+                +"   ·   "+intentText(battle.enemyIntent()),11.5f,C_FG2,true);
+        optRow.addView(status);
+        if(interactionLocked) {optRow.addView(actionTitle("结算中 · "+shorten(flash,70)));return;}
+        final int epoch=viewEpoch;
+        if(pendingQ!=null) {
+            renderQuiz();
+            if(pendingQ.options==null && selected!=null && cardInteractive(selected)) {
+                final GCard c=selected;
+                addSecondaryActions(optRow,smallBtn("取消题目",this::cancelInteraction),
+                        bigBtn("提交 "+c.en,C_PURPLE,()->commitCard(c,epoch,false)));
+            } else {
+                addSecondaryActions(optRow,smallBtn("收起题目",this::cancelInteraction),
+                        disabledBtn(pendingQ.options==null?"选一张手牌":"选择释义 / 单词"));
+            }
+            return;
+        }
+        if(battle.phase==GBattle.PHASE_KEEP) {
+            optRow.addView(tv("保留 "+battle.keptNow+"/"+data.keepLimit+" · 已支付 "+GBattle.keepEnergyCost+" 能量",12,C_FG2));
+            final GCard c=selected;
+            TextView keep=c!=null&&cardInteractive(c)
+                    ?bigBtn("保留 "+c.en,C_PURPLE,()->commitCard(c,epoch,false)):disabledBtn("选牌保留");
+            addSecondaryActions(optRow,keep,smallBtn("确认重抽",()->{
+                selected=null;clearQuestions();battle.endKeep();flash=battle.lastMsg;
+                finishVisibleAction("move",0,0);
+            }));
+            return;
+        }
+        if(!flash.isEmpty()) {
+            TextView feedback=tv(flash,12,flash.startsWith("✗")?C_RED:C_FG2);
+            feedback.setMaxLines(2);feedback.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            feedback.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);optRow.addView(feedback);
+        }
+        if(selected!=null && cardInteractive(selected)) {
+            final GCard c=selected;
+            addSecondaryActions(optRow,smallBtn("取消选择",()->{selected=null;render();}),
+                bigBtn(c.isAdverb()?"施放 "+c.en:"出牌 · "+c.en,C_PURPLE,()->commitCard(c,epoch,false)));
+            if(c.isWord()&&c.canOverload())
+                addSecondaryActions(optRow,smallBtn("僻义过载 ×2.2",()->commitCard(c,epoch,true)),smallBtn("结束回合",this::advanceTurn));
+            else addSecondaryActions(optRow,smallBtn("战术",this::showTactics),smallBtn("结束回合",this::advanceTurn));
+        } else {
+            if(flash.isEmpty())optRow.addView(tv("点选词牌再施放 · 或长按后拖向战场",11.5f,C_FG2));
+            TextView challenge=canAttackByEnergy()&&hasQuizableCard()?smallBtn("敌方挑战",()->{askQuestion();render();}):disabledBtn("敌方挑战");
+            addSecondaryActions(optRow,challenge,bigBtn("结束回合",C_PURPLE,this::advanceTurn));
+            addSecondaryActions(optRow,keepButton(),smallBtn("战术 / 道具",this::showTactics));
+        }
+    }
+
+    private TextView disabledBtn(String label) {
+        TextView disabled=smallBtn(label,()->{});
+        disabled.setEnabled(false);disabled.setTextColor(C_FG3);
+        return disabled;
+    }
+
+    private void showTactics() {
+        if(pendingQ!=null||interactionLocked||battle.over()||battle.phase==GBattle.PHASE_KEEP)return;
+        ScrollView scroll=new ScrollView(getContext());
+        LinearLayout list=new LinearLayout(getContext());
+        list.setOrientation(VERTICAL);list.setPadding(dp(12),dp(8),dp(12),dp(8));scroll.addView(list);
+        list.addView(actionTitle("战术与道具"));
+        list.addView(tv("保留词牌可以下一回合配合共鸣；速攻跳过答题且结束本回合。",12,C_FG2));
+        list.addView(keepButton());
+        if(battle.canDirectAttack())list.addView(smallBtn("速攻 · "+battle.directDamage()+" 伤害 · 结束回合",()->{hideOverlay();attackDirect();}));
+        addItemBar(list);addUltimateButton(list);
+        list.addView(smallBtn("状态详情",this::showStatus));list.addView(smallBtn("关闭",this::hideOverlay));
+        showOverlay(scroll);
     }
 
     private TextView actionTitle(String title) {
@@ -687,16 +870,14 @@ public class GBattleView extends LinearLayout {
     }
 
     private TextView keepButton() {
-        TextView result = smallBtn("保牌 · " + GBattle.keepEnergyCost + " 能量", () -> {
-            if (!battle.chooseKeep()) {
-                flash = "能量不足，保牌需要 " + GBattle.keepEnergyCost + " 点";
-                addLog(flash, C_AMBER);
-            }
+        TextView result=smallBtn("保牌 · "+GBattle.keepEnergyCost+" 能",()->{
+            hideOverlay();
+            if(!battle.chooseKeep()) {flash="能量不足，保牌需要 "+GBattle.keepEnergyCost+" 点";addLog(flash,C_AMBER);}
+            else {clearQuestions();selected=null;flash=battle.lastMsg;}
             render();
         });
-        if (battle.energy < GBattle.keepEnergyCost) {
-            result.setEnabled(false);
-            result.setTextColor(C_FG3);
+        if(battle.energy<GBattle.keepEnergyCost||battle.hand.isEmpty()||pendingQ!=null||battle.phase!=GBattle.PHASE_PLAY||interactionLocked){
+            result.setEnabled(false);result.setTextColor(C_FG3);
         }
         return result;
     }
@@ -711,49 +892,34 @@ public class GBattleView extends LinearLayout {
     }
 
     private void attackDirect() {
-        int myHp0 = battle.playerHp;
-        int damage = battle.attackDirect();
-        flash = "直接攻击造成 " + damage + " 伤害";
-        addLog(flash, C_TEAL);
-        if (battle.over()) { render(); return; }
-        if (battle.playerHp < myHp0) {
-            int took = myHp0 - battle.playerHp;
-            addLog((battle.enemy == null ? "敌人" : battle.enemy.name) + " 反击，你受到 " + took + " 伤害", C_RED);
-            sprite.play("attack");
-            playerHurtFx(took);
-        } else {
-            sprite.play("hurt");
-        }
-        render();
+        if(pendingQ!=null||interactionLocked||!battle.canDirectAttack())return;
+        final int epoch=viewEpoch;
+        new android.app.AlertDialog.Builder(getContext()).setTitle("速攻并结束回合？")
+                .setMessage("造成 "+battle.directDamage()+" 伤害，不进行词汇学习；剩余手牌本回合不再使用。")
+                .setNegativeButton("取消",null).setPositiveButton("速攻",(d,w)->{
+                    if(epoch!=viewEpoch||interactionLocked||detached||!battle.canDirectAttack())return;
+                    int hp0=battle.enemyHp,mine0=battle.playerHp;
+                    selected=null;clearQuestions();battle.attackDirect();
+                    flash="速攻 · 敌方 −"+Math.max(0,hp0-battle.enemyHp)+"；我方 "+hpDelta(mine0,battle.playerHp);
+                    addLog(flash,C_TEAL);finishVisibleAction("attack",hp0-battle.enemyHp,mine0-battle.playerHp);
+                }).show();
     }
 
     // ── 答题 ─────────────────────────────────────────────
 
-    /**
-     * 保证当前处于「有题待答」的状态。
-     *
-     * 由 render() 在渲染手牌之前调用 —— 顺序很关键，见 render() 里的注释。
-     */
-    private void ensureQuestion() {
-        if (battle == null) return;
-        if (battle.phase != GBattle.PHASE_PLAY) return;
-        if (pendingQ != null) return;
-        if (battle.hand.isEmpty()) return;
-        askQuestion();
-    }
+
+
 
     /** 手牌里还有没有能拿来出题的单词牌（副词不算）。 */
     private boolean hasQuizableCard() {
-        if (battle == null) return false;
-        for (GCard c : battle.hand) {
-            if (c != null && c.isWord() && c.cn != null && !c.cn.isEmpty()) return true;
-        }
+        if(battle==null)return false;
+        for(GCard c:battle.hand)if(c!=null&&c.isWord()&&battle.canPlayCard(c))return true;
         return false;
     }
 
     /** 能量够不够出一次手。 */
     private boolean canAttackByEnergy() {
-        return battle != null && battle.energy > 0;
+        return battle!=null && battle.phase==GBattle.PHASE_PLAY && !battle.attackBlocked() && battle.energy>0;
     }
 
     /**
@@ -771,8 +937,10 @@ public class GBattleView extends LinearLayout {
         if (line == null || line.isEmpty()) { tvSpeak.setVisibility(GONE); return; }
         tvSpeak.setText(line);
         tvSpeak.setVisibility(VISIBLE);
-        tvSpeak.setAlpha(0f);
-        tvSpeak.animate().alpha(1f).setDuration(180).start();
+        tvSpeak.animate().cancel();
+        if(animationsEnabled()){
+            tvSpeak.setAlpha(0f);tvSpeak.animate().alpha(1f).setDuration(140).start();
+        } else tvSpeak.setAlpha(1f);
     }
 
     /**
@@ -835,165 +1003,116 @@ public class GBattleView extends LinearLayout {
      * 挑错就把那张错牌弃掉（认错了自己承担），挑对才算打出这张牌。
      */
     private void askQuestion() {
-        if (battle == null || battle.phase != GBattle.PHASE_PLAY) return;
-        if (pendingQ != null) return;
-        if (battle.hand.isEmpty()) return;
-
-        pendingQ = quiz.make(battle.hand, quiz.randomMode());
-        if (pendingQ == null) return;   // 手牌全是副词，出不了题
-
-        // 敌人「施法」出题，让玩家看到是它在发难，而不是系统弹窗
+        if(battle==null||battle.phase!=GBattle.PHASE_PLAY||pendingQ!=null||!hasQuizableCard())return;
+        if(challengeCache==null||!battle.canPlayCard(challengeCache.card))challengeCache=quiz.make(battle.hand,quiz.randomMode());
+        if(challengeCache==null||!battle.canPlayCard(challengeCache.card))return;
+        selected=null;pendingQ=challengeCache;pending=pendingQ.card;
+        enemySpeak(null);
         sprite.play("cast");
-        pending = pendingQ.card;
     }
 
     private void renderQuiz() {
-        optRow.setVisibility(VISIBLE);
-        optRow.addView(actionTitle(pendingQ.options == null ? "词牌题" : "释义选择"));
-
-        // 例句题句子长，字号要小一点，否则一个屏幕放不下
-        boolean isExample = pendingQ.mode == 1;
-        TextView q = tv(pendingQ.prompt, isExample ? 15 : 20, C_FG);
-        q.setTypeface(Typeface.DEFAULT_BOLD);
-        q.setGravity(Gravity.START);
-        q.setPadding(dp(4), dp(2), dp(4), 0);
-        if (isExample) q.setLineSpacing(dp(3), 1f);
-        optRow.addView(q);
-
-        if (!pendingQ.sub.isEmpty()) {
-            TextView s = tv(pendingQ.sub, 11.5f, C_FG3);
-            s.setGravity(Gravity.START);
-            s.setPadding(dp(4), dp(3), dp(4), dp(8));
-            optRow.addView(s);
+        quizBox.setVisibility(VISIBLE);
+        final GQuiz.Q q=pendingQ;
+        final int epoch=viewEpoch;
+        quizBox.addView(actionTitle(q.mode==GQuiz.MODE_CARD_MEANING?"词牌施放 · 选择释义"
+                :q.mode==4?"僻义过载 · 2.2 倍真实伤害"
+                :"敌方挑战 · "+(q.options==null?"从手牌选词":"选择单词")));
+        TextView prompt=tv(q.prompt,q.mode==1?15:20,C_FG);
+        prompt.setTypeface(Typeface.DEFAULT_BOLD);prompt.setPadding(dp(4),dp(3),dp(4),dp(4));prompt.setLineSpacing(dp(2),1f);
+        quizBox.addView(prompt);
+        if(!q.sub.isEmpty())quizBox.addView(tv(q.sub,12,C_FG2));
+        if(q.options==null){
+            TextView tip=tv("点选手牌后提交，或长按并拖到战场提交。",12,C_TEAL);
+            tip.setPadding(0,dp(6),0,0);quizBox.addView(tip);return;
         }
-
-        if (pendingQ.options != null) {
-            // 释义辨析题：选项是屏幕上的按钮（干扰项都不是手牌）
-            //
-            // lucid（精英掉落）：每题排除一个错误选项。
-            // 在界面层划掉而不是改题库数据 —— 题库是共用的，改一处会污染
-            // 后续所有题目；这里只在渲染时决定「这一题这个选项不可点」。
-            int cut = -1;
-            if (battle != null && battle.spLucid && pendingQ.options.length > 2) {
-                java.util.Random lr = new java.util.Random(pendingQ.prompt.hashCode());
-                for (int tries = 0; tries < 8; tries++) {
-                    int k = lr.nextInt(pendingQ.options.length);
-                    if (k != pendingQ.answer) { cut = k; break; }
-                }
-            }
-            for (int i = 0; i < pendingQ.options.length; i++) {
-                final int k = i;
-                TextView ob = optBtn((char) ('A' + i) + "  " + pendingQ.options[i], () -> answer(k));
-                if (k == cut) {
-                    ob.setText("✗ " + pendingQ.options[i]);
-                    ob.setTextColor(C_FG3);
-                    ob.setPaintFlags(ob.getPaintFlags()
-                            | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
-                    ob.setOnClickListener(null);   // 划掉的就是不能点
-                    ob.setClickable(false);
-                    ob.setEnabled(false);
-                }
-                optRow.addView(ob);
-            }
-        } else if (pendingQ.mode == 4) {
-            // 僻义过载走的是选项制，答案不在手上 —— 提示语不能写「点牌」，
-            // 否则玩家会去点手牌，而那正是这题要避免的作弊路径。
-            TextView tip = tv("▾ 选出这个词的生僻义项", 12, C_PURPLE);
-            tip.setGravity(Gravity.CENTER);
-            tip.setPadding(0, dp(6), 0, dp(2));
-            optRow.addView(tip);
-        } else {
-            // 其余题型：答案在手上，点牌作答
-            TextView tip = tv("在下面点选对应的手牌。", 13, C_TEAL);
-            tip.setGravity(Gravity.CENTER);
-            tip.setPadding(0, dp(6), 0, dp(2));
-            optRow.addView(tip);
+        int cut=-1;
+        if(battle.spLucid&&q.options.length>2){
+            java.util.Random rr=new java.util.Random(q.prompt.hashCode());
+            for(int attempt=0;attempt<8;attempt++){int i=rr.nextInt(q.options.length);if(i!=q.answer){cut=i;break;}}
         }
-
-        // ── 僻义过载入口 ──────────────────────────────────
-        //
-        // 只有当前题目的目标牌有第二个义项时才出现。点它会把题面换成
-        // 生僻义项重新出题，答对 2.2 倍真实伤害、答错自伤 4 点。
-        // 放在最底下、用醒目色，是因为它是个「加注」操作，
-        // 不该和正常作答混在一起被误触。
-        if (pendingQ.card != null && pendingQ.card.canOverload()
-                && pendingQ.mode != 4) {
-            // 【绝不能写 pendingQ.card.en】。
-            // 这一题问的是「中文 → 从手牌里挑出那个词」，答案就是这张牌的单词。
-            // 之前按钮写成「🔥 僻义过载 · <单词>」，等于把答案直接印在题面上，
-            // 玩家不用辨识，照着按钮上的拼写去点牌就行 —— 和手牌上
-            //「◆僻义2」标记泄露答案是同一种错误。
-            // 所以这里只说加注规则，不透露是哪张牌。
-            optRow.addView(smallBtn("🔥 僻义过载（答对 2.2×，答错自伤 "
-                    + GBattle.overloadWrongSelfDamage + "）",
-                    this::startOverload));
+        for(int i=0;i<q.options.length;i++){
+            final int pick=i;
+            TextView ob=optBtn((char)('A'+i)+"  "+q.options[i],()->{if(epoch==viewEpoch&&pendingQ==q&&!interactionLocked)answer(pick);});
+            if(i==cut){ob.setText("已排除 · "+q.options[i]);ob.setTextColor(C_FG3);ob.setEnabled(false);ob.setOnClickListener(null);ob.setClickable(false);}
+            quizBox.addView(ob);
         }
     }
 
-    /**
-     * 把当前题目换成僻义题。
-     *
-     * 目标牌仍然是玩家按过载时选中的那张（他手上有它、答对就打它），
-     * 但**题面改成给单词选释义**：四选一挑它的僻义。
-     *
-     * 为什么不能沿用「给中文选牌」：手牌上印着「◆僻义2」，
-     * 玩家点哪张都看得见那个标记 —— 题面问「哪个是它的僻义」时，
-     * 带 ◆ 的牌本身就把答案指出来了。改成选释义之后，标记不再是提示，
-     * 因为这时要答的是「哪个意思」，而不是「哪张牌」。
-     */
-    private void startOverload() {
-        if (battle == null || pendingQ == null) return;
-        GCard target = pendingQ.card;
-        GQuiz.Q oq = quiz.makeOverload(target);
-        if (oq == null) {
-            addLog("这张牌没有可考的僻义", C_AMBER);
-            return;
-        }
-        pendingQ = oq;
-        // 这里同样不能带 target.en —— flash/addLog 会立刻把答案显示出来。
-        flash = "🔥 僻义过载：改考生僻义项";
-        addLog(flash, C_PURPLE);
-        render();
-    }
 
-    /**
-     * 推进一回合，先把敌人这次的攻击"演"出来再刷界面。
-     *
-     * 原实现直接 battle.endTurn(false); render()，敌人的攻击只体现在
-     * 血量数字瞬间变小上，怪物一个动作都没有 —— 玩家看不出是挨打了。
-     * 这里先算一次 endTurn，比较前后血量：掉血了就播 attack，
-     * 让动作和伤害数字对得上。
-     */
+
+
+
     private void advanceTurn() {
-        if (battle == null || battle.over()) return;
-        // 结束回合时若还有题没答，必须先清掉：否则 pendingQ 会带进下一回合，
-        // 新回合的牌对不上旧题目，玩家怎么点都是错的。
-        if (pendingQ != null) {
-            pendingQ = null;
-            pending = null;
-        }
-        int hpBefore = battle.playerHp;
-        battle.endTurn(false);
+        if(battle==null||battle.over()||pendingQ!=null||interactionLocked||battle.phase==GBattle.PHASE_KEEP)return;
+        final int epoch=viewEpoch;
+        if(hasPlayableCard()){
+            new android.app.AlertDialog.Builder(getContext()).setTitle("结束本回合？")
+                    .setMessage("还有可用手牌。结束后未保留的牌进入弃牌区。\n"+intentText(battle.enemyIntent()))
+                    .setNegativeButton("继续出牌",null)
+                    .setPositiveButton("结束回合",(d,w)->{if(epoch==viewEpoch&&!interactionLocked&&!detached)endTurnNow();}).show();
+        } else endTurnNow();
+    }
 
-        boolean hurt = battle.playerHp < hpBefore;
-        if (battle.phase == GBattle.PHASE_LOSE) {
-            render();
-            return;
+    private void endTurnNow() {
+        if(battle.over()||pendingQ!=null||interactionLocked||battle.phase==GBattle.PHASE_KEEP)return;
+        int mine0=battle.playerHp;
+        GBattle.EnemyIntent intent=battle.enemyIntent();
+        selected=null;clearQuestions();enemySpeak(null);battle.endTurn(false);
+        if(intent.interrupted)flash="打断成功 · 敌人未行动";
+        else if(intent.shielded)flash="护盾抵消 "+intent.damage+" 伤害";
+        else if(intent.willAttack)flash="敌方行动 · 我方 "+hpDelta(mine0,battle.playerHp);
+        else flash="敌人继续蓄力 · 新回合补牌";
+        addLog(flash+"；"+battle.lastMsg,intent.willAttack?C_RED:C_TEAL);
+        finishVisibleAction(intent.willAttack?"attack":"move",0,mine0-battle.playerHp);
+    }
+
+    private static String hpDelta(int before,int after){
+        int d=after-before;return d>0?"+"+d:d<0?"−"+(-d):"无生命变化";
+    }
+
+    private boolean animationsEnabled(){
+        return android.os.Build.VERSION.SDK_INT<26||android.animation.ValueAnimator.areAnimatorsEnabled();
+    }
+
+    /** Engine settlement happens once synchronously; animation only reads the settled state. */
+    private void finishVisibleAction(String motion,int enemyDamage,int myDamage){
+        if(battle.over()){
+            interactionLocked=false;render();return;
         }
-        if (hurt) {
-            final int dmg = hpBefore - battle.playerHp;
-            flash = "⚔ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                    + " 攻击　你受到 " + dmg + " 伤害";
-            addLog(flash, C_RED);
-            // 演出交给 enemyStrike：后撤→前冲→命中(闪红+抖动+残影+飘字)→回位
-            enemyStrike(new Runnable() {
-                @Override public void run() { playerHurtFx(dmg); }
-            });
-        } else {
-            addLog("── 你结束了回合（敌人还在蓄力）", C_FG3);
-            sprite.play("move");
+        interactionLocked=animationsEnabled();
+        sprite.play(motion);render();
+        if(interactionLocked){
+            if(enemyDamage>0)animateImpact(sprite,"−"+enemyDamage,C_TEAL);
+            if(myDamage>0){
+                hpTrail=Math.max(hpTrail,(battle.playerHp+myDamage)/(float)Math.max(1,battle.playerMaxHp));
+                hpTrailStart=android.os.SystemClock.uptimeMillis()+160;startFx();
+                animateImpact(midRow,"−"+myDamage,C_RED);
+            }
+            final GBattle active=battle;
+            unlockAction=()->{
+                if(battle!=active||detached)return;
+                interactionLocked=false;unlockAction=null;render();
+            };
+            postDelayed(unlockAction,240L);
         }
-        render();
+    }
+
+    private void animateImpact(View anchor,String label,int color){
+        if(!animationsEnabled()||anchor==null||!anchor.isShown())return;
+        final TextView number=StudyUI.text(getContext(),label,24,color,true);
+        number.setGravity(Gravity.CENTER);
+        number.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        number.setBackground(round(0xE0183035,9,0));
+        int[] host=new int[2],place=new int[2];
+        tableFrame.getLocationOnScreen(host);anchor.getLocationOnScreen(place);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(84),dp(38),Gravity.TOP|Gravity.LEFT);
+        lp.leftMargin=Math.max(0,Math.min(tableFrame.getWidth()-dp(84),place[0]-host[0]+anchor.getWidth()/2-dp(42)));
+        lp.topMargin=Math.max(0,place[1]-host[1]+Math.min(dp(14),anchor.getHeight()/3));
+        number.setTag("impact");
+        tableFrame.addView(number,lp);
+        number.animate().translationY(-dp(18)).alpha(0f).setDuration(420).start();
+        number.postDelayed(()->{if(number.getParent()==tableFrame)tableFrame.removeView(number);},460L);
     }
 
     /**
@@ -1003,41 +1122,14 @@ public class GBattleView extends LinearLayout {
      * 没法「弃掉你点错的那个词」。题考的是这张牌，认不出来就该失去它。
      */
     private void answer(int pick) {
-        if (pendingQ == null || pendingQ.options == null) return;
-        GCard target = pendingQ.card;
-
-        // 僻义过载（mode 4）也是选项题，但判对错的方式不同：
-        // 它选的是「哪个释义」，不是「哪个单词」，所以直接比 answer 下标，
-        // 不能走下面那个和 target.en 比字符串的分支。
-        if (pendingQ.mode == 4) {
-            // 不论对错都要记住义项下标：答对要用它结算 2.2 倍伤害，
-            // 答错要用它打出「你答的是什么、正确答案是什么」的说明。
-            overloadIndex = pendingQ.senseIndex;
-
-            // ── 同义容差：选中的选项只要和正确答案「是同一个意思」就算对 ──
-            //
-            // 原来是纯下标比较（pick == pendingQ.answer）。出题侧已经尽量
-            // 保证选项互不同义，但中文释义本来就是一堆近义写法
-            // （收费/费用、进步/进展、相等的/等量），题库里同一概念
-            // 常有多种表述，光靠出题去重不可能穷尽。
-            //
-            // 一旦漏网，玩家选一个明明说得通的选项却被判错，
-            // 就是「生僻义回答常见意思也算错」那种冤枉感。
-            // 所以判题侧再兜一层：文字归一化后相等或互相包含即算对。
-            boolean right = pick == pendingQ.answer;
-            if (!right && pick >= 0 && pick < pendingQ.options.length
-                    && pendingQ.answer >= 0 && pendingQ.answer < pendingQ.options.length) {
-                right = GQuiz.sameSensePublic(pendingQ.options[pick],
-                                               pendingQ.options[pendingQ.answer]);
-            }
-            resolve(target, right);
-            return;
-        }
-
-        String chose = (pick >= 0 && pick < pendingQ.options.length)
-                ? pendingQ.options[pick] : "";
-        boolean right = chose.equalsIgnoreCase(target == null ? "" : target.en);
-        resolve(target, right);
+        if(pendingQ==null||pendingQ.options==null||interactionLocked||pick<0||pick>=pendingQ.options.length
+                ||!battle.canPlayCard(pendingQ.card))return;
+        GQuiz.Q q=pendingQ;
+        boolean right=pick==q.answer;
+        if((q.mode==4||q.mode==GQuiz.MODE_CARD_MEANING)&&!right&&q.answer>=0&&q.answer<q.options.length)
+            right=GQuiz.sameSensePublic(q.options[pick],q.options[q.answer]);
+        overloadIndex=q.mode==4?q.senseIndex:-1;
+        resolve(q.card,right);
     }
 
     /**
@@ -1049,162 +1141,52 @@ public class GBattleView extends LinearLayout {
      *     否则玩家可以把 5 张牌挨个试一遍，等于把「不认识」变成「多试几次就过」。
      */
     private void answerCard(GCard picked) {
-        if (pendingQ == null) return;
-        GCard target = pendingQ.card;
-
-        // 副词是机制牌，不参与词义考核：直接打出去，不判对错
-        if (picked != null && picked.isAdverb()) {
-            pending = null;
-            pendingQ = null;
-            resolveAdverb(picked);
-            return;
-        }
-
-        boolean right = target != null && picked != null && picked.id.equals(target.id);
-        // ── 修饰包 P5（词汇塔报告缺陷 2 的判题侧一半）──────────────
-        //
-        // 同义保底经常把 vacant / hollow 这类同义对放进同一手，两张牌的
-        // firstSense 相同（都叫「空的」），释义题（mode 0/2）的题面对两张
-        // 同时成立。原来按卡牌全等判题，玩家点了另一张同义牌算冤枉错、
-        // 牌被弃掉 —— 认识这两个词的人反而被惩罚。
-        //
-        // 现在对 mode 0/2 补同义容差：点中的牌与题面（= target 的 firstSense）
-        // 同义即算对，并照常打出点中的那张（连锁/共鸣照常结算）。
-        // 出题侧已在 GQuiz.make() 优先挑「题面义唯一」的目标（修饰包 P1），
-        // 这里是双保险。mode 1 不适用：例句挖空本身保证全手牌唯一能填。
-        if (!right && picked != null && target != null
-                && (pendingQ.mode == 0 || pendingQ.mode == 2)) {
-            right = picked.isWord() && GQuiz.sameSensePublic(
-                    GQuiz.firstSensePublic(picked.cn), pendingQ.prompt);
-        }
-        // style="pendingQ.mode == 4" 时记住考的是第几个义项，供 resolve() 结算用
-        overloadIndex = (pendingQ.mode == 4) ? pendingQ.senseIndex : -1;
-        resolve(picked, right);
+        if(pendingQ==null||pendingQ.options!=null||interactionLocked||picked==null
+                ||!picked.isWord()||!battle.canPlayCard(picked))return;
+        GCard target=pendingQ.card;
+        if(target==null||!battle.canPlayCard(target))return;
+        boolean right=picked==target||picked.id.equals(target.id);
+        if(!right&&(pendingQ.mode==0||pendingQ.mode==2))right=GQuiz.sameSensePublic(GQuiz.firstSensePublic(picked.cn),pendingQ.prompt);
+        overloadIndex=-1;
+        resolve(picked,right);
     }
 
     /** 统一的答题结算。c 是玩家实际点的那张牌（答错时被弃掉的就是它）。 */
-    private void resolve(GCard c, boolean right) {
-        if (pendingQ == null) return;
-        String explain = pendingQ.explain;
-        pendingQLastMode = pendingQ.mode;
-        pending = null;
-        pendingQ = null;
-        // 先收掉上一条台词：答错时如果还挂着上一句「你居然真懂这个词」，
-        // 等于在骂人，而且会让人误以为这题答对了。
-        enemySpeak(null);
-
-
-        // 记下出手前的血量，用来判断这一下有没有引出「引擎内部自动结束回合」。
-        int myHpBefore = battle.playerHp;
-
-        // 僻义过载走单独的结算：倍率不同，答错也不走敌人的充能逻辑。
-        // 这里必须在常规分支之前拦下来，否则过载会被当成普通答对处理，
-        // 2.2 倍伤害就白写了。
-        if (overloadIndex >= 0) {
-            int oi = overloadIndex;
-            overloadIndex = -1;
-            if (right && c != null) {
-                store.markRight();
-                int hpBefore = battle.enemyHp;
-                int dmg = battle.playCardOverload(c, oi);
-                int real = hpBefore - battle.enemyHp;
-                flash = "🔥 僻义过载　" + c.en + "（" + c.senseText(oi)
-                        + "）　真实伤害 " + real;
-                addLog(flash, C_PURPLE);
-                enemySpeak("「" + c.senseText(oi) + "」……这个义项你都知道？");
-                sprite.play("hurt");
-                if (battle.playerHp < myHpBefore) {
-                    final int took = myHpBefore - battle.playerHp;
-                    addLog("⚔ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                            + " 攻击　你受到 " + took + " 伤害", C_RED);
-                    if (!battle.over()) {
-                        enemyStrike(new Runnable() {
-                            @Override public void run() { playerHurtFx(took); }
-                        });
-                    } else {
-                        playerHurtFx(took);
-                    }
-                }
-            } else {
-                store.markWrong();
-                battle.onOverloadWrong(c);
-                flash = "✗ 僻义答错：" + explain + "　自伤 "
-                        + GBattle.overloadWrongSelfDamage;
-                addLog(flash, C_RED);
-                playerHurtFx(GBattle.overloadWrongSelfDamage);
-            }
-            render();
-            return;
-        }
-
-        if (right) {
+    private void resolve(GCard c,boolean right) {
+        if(pendingQ==null||interactionLocked||c==null||!c.isWord()||!battle.canPlayCard(c))return;
+        GQuiz.Q q=pendingQ;
+        String explain=q.explain;
+        pendingQLastMode=q.mode;
+        int oi=overloadIndex;
+        if(q.mode==4&&(oi<1||oi>=c.senseCount()))return;
+        pendingQ=null;pending=null;selected=null;overloadIndex=-1;
+        clearQuestions();enemySpeak(null);
+        int enemy0=battle.enemyHp,mine0=battle.playerHp,thorns0=battle.thornsTotal,energy0=battle.energy;
+        if(right){
+            if(q.mode==4)battle.playCardOverload(c,oi);
+            else battle.playCard(c);
             store.markRight();
-            addLog("✓ 答对：" + (c == null ? "" : c.en + " = " + c.cn), C_GREEN);
-            if (c == null) {
-                // 不该发生，防御性处理
-            } else if (battle.phase == GBattle.PHASE_PLAY && c.isWord()) {
-                int hpBefore = battle.enemyHp;
-                int dmg = battle.playCard(c);
-                int real = hpBefore - battle.enemyHp;
-                flash = "【攻击】" + c.en + "  造成 " + real + " 伤害"
-                        + (battle.chain > 1 ? "（连锁 ×" + battle.chain + "）" : "");
-                addLog(flash, C_TEAL);
-                // 荆棘反弹：挂在「确定造成伤害」这一条出口上（见 GBattle.applyThorns 注释）。
-                // 必须在下面的 myHpBefore 对比之前结算 —— 那段代码是拿
-                // battle.playerHp 和出手前的血量做差来判断「敌人有没有反击」，
-                // 如果反弹放在它之后，反弹掉的血会被误记成敌人攻击。
-                int thorn = battle.applyThorns(real);
-                if (thorn > 0) {
-                    addLog("🌵 荆棘反弹　你受到 " + thorn + " 伤害", C_RED);
-                }
-                if (battle.critReady && dmg > 0) addLog("★ 暴击生效", C_AMBER);
-                // 怪物用这个词的中文说一句 —— 打击反馈 + 顺手复述词义
-                enemySpeakFor(c, explain);
-                // 玩家出牌打人，怪物是"挨打"的一方 —— 播 hurt 不是 attack
-                sprite.play("hurt");
-                // playCard() 在「能量打空 / 手牌打空」时会自己调 endTurn(false)，
-                // 也就是敌人已经打完你了。原来这里直接 render()，那一下完全静默：
-                // 不掉血条动画、不写战报，玩家只看到血量数字莫名少了一截。
-                if (battle.playerHp < myHpBefore) {
-                    final int took = myHpBefore - battle.playerHp;
-                    addLog("⚔ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                            + " 攻击　你受到 " + took + " 伤害", C_RED);
-                    if (!battle.over()) {
-                        enemyStrike(new Runnable() {
-                            @Override public void run() { playerHurtFx(took); }
-                        });
-                    } else {
-                        playerHurtFx(took);
-                    }
-                }
-            } else if (c.isAdverb()) {
-                resolveAdverb(c);
-                return;
+            String meaning=q.mode==4?c.senseText(oi):GQuiz.firstSensePublic(c.cn);
+            flash="✓ "+c.en+" · "+meaning+" · 敌方 −"+Math.max(0,enemy0-battle.enemyHp)+" HP"
+                    +(battle.thornsTotal>thorns0?" · 荆棘 −"+(battle.thornsTotal-thorns0)+" HP":"")
+                    +" · 能量 −"+Math.max(0,energy0-battle.energy);
+            if(q.mode!=4){
+                if(battle.lastWasResonance)flash+=" · 共鸣";
+                else if(battle.chain>0)flash+=" · 连锁 ×"+battle.chain;
             }
+            if(battle.hand.contains(c))flash+=" · 重铸回手";
+            if(battle.interruptedThisTurn)flash+=" · 打断就绪";
+            addLog(flash,C_GREEN);addLog("释义："+explain,C_FG2);
+            if(q.mode==4)enemySpeak("「"+meaning+"」· 僻义过载");
+            else enemySpeakFor(c,explain);
         } else {
+            if(q.mode==4)battle.onOverloadWrong(c);else battle.onWrong(c);
             store.markWrong();
-            battle.onWrong(c);
-            flash = "✗ 答错：" + explain + "　敌人充能 +2，下次伤害翻倍";
-            addLog(flash, C_RED);
-            // 答错是玩家失误，怪物只是"蓄力"，播 cast 表现蓄力
-            sprite.play("cast");
-            // onWrong() 在手牌因此变空时也会内部 endTurn(false)，敌人会真的打你一下。
-            // 这种情况要按「攻击」演，不能还停在蓄力动作上。
-            if (battle.playerHp < myHpBefore) {
-                final int took = myHpBefore - battle.playerHp;
-                addLog("⚔ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                        + " 攻击　你受到 " + took + " 伤害", C_RED);
-                if (!battle.over()) {
-                    enemyStrike(new Runnable() {
-                        @Override public void run() { playerHurtFx(took); }
-                    });
-                } else {
-                    playerHurtFx(took);
-                }
-            }
+            flash="✗ "+c.en+" 已弃牌 · "+explain+(q.mode==4?" · 自伤 "+GBattle.overloadWrongSelfDamage
+                    :" · 敌人充能 +"+data.wrongChargeUp+"，下次伤害翻倍");
+            addLog(flash,C_RED);
         }
-
-        render();
+        finishVisibleAction(right?"hurt":"cast",enemy0-battle.enemyHp,mine0-battle.playerHp);
     }
 
 
@@ -1215,56 +1197,18 @@ public class GBattleView extends LinearLayout {
      * 所以它不参与词义考核，玩家点它就直接生效。
      */
     private void resolveAdverb(GCard c) {
-        if (c == null) return;
-        int myHpBefore = battle.playerHp;
-        battle.hand.remove(c);
-        battle.discard.add(c);
-        battle.energy--;
-        battle.applyAdverb(adverbFx(c.id));
-        battle.lastMsg = "【" + c.en + "】" + c.desc;
-        flash = "【副词】" + c.en + " — " + c.desc;
-        addLog(flash, C_PURPLE);
-        // 副词是玩家改写规则，怪物侧只轻微受创反馈
-        sprite.play("hurt");
-        if (battle.playerHp < myHpBefore) {
-            int took = myHpBefore - battle.playerHp;
-            addLog("▶ " + (battle.enemy == null ? "敌人" : battle.enemy.name)
-                    + " 攻击　你受到 " + took + " 伤害", C_RED);
-            if (!battle.over()) sprite.play("attack");
-        }
-        if (battle.energy <= 0 || battle.hand.isEmpty()) advanceTurn();
-        else render();
+        if(c==null||pendingQ!=null||interactionLocked||!battle.canPlayCard(c))return;
+        int mine0=battle.playerHp,enemy0=battle.enemyHp,energy0=battle.energy;
+        if(!battle.playAdverbCard(c))return;
+        selected=null;clearQuestions();enemySpeak(null);
+        flash="【术式】"+c.en+" · "+battle.modifierText(c)+" · 能量 −"+(energy0-battle.energy)
+                +(enemy0>battle.enemyHp?" · 敌方 −"+(enemy0-battle.enemyHp)+" HP":"")
+                +(mine0!=battle.playerHp?" · 我方 "+hpDelta(mine0,battle.playerHp):"");
+        addLog(flash,C_PURPLE);finishVisibleAction("cast",enemy0-battle.enemyHp,mine0-battle.playerHp);
     }
 
     /** 副词 id → fx 标识。与 assets/game/cards.json 的 adverbs 段一一对应。 */
-    private static String adverbFx(String id) {
-        switch (id) {
-            case "exceedingly":    return "nextCardX2_single";
-            case "particularly":   return "firstX2_5_restHalf";
-            case "increasingly":   return "ramp30_hp5";
-            case "practically":    return "singleX3";
-            case "exclusively":    return "singleX3";
-            case "basically":      return "allFixed12";
-            case "indeed":         return "guaranteedCrit_chargeUp1";
-            case "altogether":     return "discardAll_plus8";
-            case "quickly":        return "chargeDown1_dmgDown30";
-            case "slowly":         return "noCharge_noAttack";
-            case "suddenly":       return "true20_discard1";
-            case "immediately":    return "skipCharge_chargeUp1";
-            case "gradually":      return "rampPerTurn2";
-            case "deliberately":   return "skipTurn_nextX2";
-            case "naturally":      return "noConsume_halfDmg";
-            case "normally":       return "redrawHand_chargeUp1";
-            case "consequently":   return "draw2_dmgHalf";
-            case "accordingly":    return "chargeDownPerCard_dmg40";
-            case "hence":          return "enemyNextHalf_noAttack";
-            case "moreover":       return "handPlus3_unusable";
-            case "mercifully":     return "heal15orClearCharge";
-            case "fortunately":    return "randomRareCard";
-            case "presently":      return "enemyFullChargeNext";
-            default:               return "";
-        }
-    }
+
 
     // ── 战报 / 状态 ──────────────────────────────────────
 
@@ -1321,8 +1265,8 @@ public class GBattleView extends LinearLayout {
         col.addView(h);
 
         col.addView(statLine("回合", String.valueOf(battle.turn), null));
-        col.addView(statLine("本轮答对", store.right() + " 次", C_GREEN));
-        col.addView(statLine("本轮答错", store.wrong() + " 次", C_RED));
+        col.addView(statLine("本场答对", Math.max(0, store.right()-bpRight0)+" 次", C_GREEN));
+        col.addView(statLine("本场答错", Math.max(0, store.wrong()-bpWrong0)+" 次", C_RED));
         col.addView(statLine("生命", battle.playerHp + " / " + battle.playerMaxHp, null));
         col.addView(statLine("能量", battle.energy + " / " + battle.energyMax, null));
         col.addView(statLine("手牌", battle.hand.size() + " 张", null));
@@ -1338,11 +1282,8 @@ public class GBattleView extends LinearLayout {
             col.addView(statLine("敌人", battle.enemy.name, null));
             col.addView(statLine("敌人血量",
                     battle.enemyHp + " / " + battle.enemyMaxHp, null));
-            col.addView(statLine("下次攻击",
-                    enemyAtk() + " 伤害"
-                            + (left <= 1 ? "（本回合结束时）"
-                                         : "（还需 " + (left - 1) + " 回合）"),
-                    left <= 1 ? C_RED : C_AMBER));
+            GBattle.EnemyIntent forecast = battle.enemyIntent();
+            col.addView(statLine("敌人意图", intentText(forecast), forecast.willAttack && !forecast.shielded ? C_RED : C_AMBER));
         }
 
         // ── 增减益 ──
@@ -1452,176 +1393,77 @@ public class GBattleView extends LinearLayout {
     // ── 结束 ─────────────────────────────────────────────
 
     private void showEnd(boolean win) {
-        // 原来用 optRow.setTag("end") 当守卫，但那个 tag 只设不清：
-        // 打第二场时 start() 没复位它，这里就直接 return，
-        // 「继续」按钮永远加不出来 → onFinish 不触发 → 地图不推进。
-        // 玩家看到的是「打完了但界面没反应」。
-        // 换成每场开头复位的字段，既挡住重复发金币，也不会跨局残留。
-        if (endShown) return;
-        endShown = true;
         optRow.removeAllViews();
-
-        TextView t = tv(win ? "胜利" : "失败", 26, win ? C_GREEN : C_RED);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(10), 0, dp(10));
+        optRow.setVisibility(VISIBLE);
+        if(terminalResult==null&&terminalProposal==null)prepareTerminal(win);
+        if(terminalResult==null&&terminalProposal!=null)settleTerminal();
+        if(!endShown){endShown=true;sprite.play(win?"death":"attack",null);}
+        TextView t=StudyUI.text(getContext(),win?"胜利 · 战斗结束":"失败 · 战斗结束",22,win?C_GREEN:C_RED,true);
         optRow.addView(t);
-
-        if (win) {
-            int gold = battle.goldReward();
-            store.addGold(gold);
-            TextView g = tv("+" + gold + " 金币", 14, C_AMBER);
-            g.setGravity(Gravity.CENTER);
-            optRow.addView(g);
-            // 精英怪必掉一件（特殊词优先，集齐后掉道具）。
-            // 掉落必须在 recordBattle 之前就写进存档：recordBattle 会读
-            // store 的当前值算增量，先掉后记才和玩家看到的数字一致。
-            addEliteDrop();
+        if(terminalResult==null){
+            optRow.addView(tv("暂时无法保存结果。请重试，尚不能推进路线。",12,C_AMBER));
+            optRow.addView(bigBtn("重试结算",C_PURPLE,this::render));return;
         }
+        GStore.BattleResult result=terminalResult;
+        if(result.win){
+            optRow.addView(StudyUI.text(getContext(),"+"+result.gold+" 金币"
+                    +(result.chestGold>0?" · 含宝箱 "+result.chestGold:""),16,C_AMBER,true));
+            for(GameData.Special item:data.specials)if(item.id.equals(result.specialId))
+                optRow.addView(tv("特殊词 · "+item.nameEn+"  "+item.effect,12,C_TEAL));
+            for(GameData.Item item:data.items)if(item.id.equals(result.itemId))
+                optRow.addView(tv("道具 · "+item.nameEn+"  "+item.desc,12,C_TEAL));
+        }else if(result.mimic)optRow.addView(tv("宝箱怪夺走力量 · 生命上限 "+result.playerMaxHp,12,C_AMBER));
+        else optRow.addView(tv("这一局结束。学习记录保留，重新开始路线。",12,C_FG2));
+        optRow.addView(bigBtn(result.win?"继续路线":result.mimic?"继续爬塔":"重新开始",C_PURPLE,()->{
+            if(result!=terminalResult||!battle.over())return;
+            viewEpoch++;
+            if(!result.win&&result.mimic&&onDefeatSoft!=null)onDefeatSoft.run();
+            else if(onFinish!=null)onFinish.run();
+            if(isAttachedToWindow()&&!detached)render();
+        }));
+    }
 
-        recordBattle(win);
-
-        if (win) {
-            optRow.addView(bigBtn("继续", C_PURPLE, () -> {
-                if (onFinish != null) onFinish.run();
-            }));
-        } else if (mimicFight && onDefeatSoft != null) {
-            // 宝箱怪战败：不结束这一局，只砍半生命上限。
-            //
-            // 普通战斗输了要 resetRun()，因为「打不过还能继续走」会让
-            // 塔失去全部压力。但宝箱不是玩家主动挑战的战斗节点 ——
-            // 他只是想开个箱子，被里面的东西咬了一口。
-            // 对这个失误用「整局清零」惩罚过重，会让玩家以后见箱就绕。
-            // 所以单独走这条软失败路径：掉上限，继续爬。
-            battle.onMimicDefeat();
-            optRow.addView(tv("宝箱怪抢走了你的力量：生命上限减半至 "
-                    + battle.playerMaxHp + "。这一局继续。", 12.5f, C_AMBER));
-            optRow.addView(bigBtn("继续爬塔", C_PURPLE, () -> {
-                if (onDefeatSoft != null) onDefeatSoft.run();
-            }));
-        } else {
-            // 战败必须重开这一局，不能走 onFinish。
-            // onFinish 挂的是 advanceAfterBattle()，它无条件 node+1（到层末还翻层），
-            // 也就是说「输了也能白拿一个节点」—— 这一局永远输不掉，
-            // 塔就没有任何失败压力。而且 gold/层数还会继续累加。
-            optRow.addView(tv("这一局结束了。金币与特殊词清零，从第 1 层重新开始。",
-                    12.5f, C_FG3));
-            optRow.addView(bigBtn("重新开始", C_PURPLE, () -> {
-                store.resetRun();
-                if (onFinish != null) onFinish.run();
-            }));
+    private void prepareTerminal(boolean win) {
+        terminalProposal=new GStore.Battle();
+        terminalProposal.day=com.zsb.plan.StateLogic.todayIso();
+        terminalProposal.floor=store.floorIndex();
+        terminalProposal.node=store.layer();
+        terminalProposal.win=win;
+        terminalProposal.right=Math.max(0,store.right()-bpRight0);
+        terminalProposal.wrong=Math.max(0,store.wrong()-bpWrong0);
+        terminalProposal.ms=Math.max(0,System.currentTimeMillis()-bpT0);
+        terminalProposal.started=bpT0;
+        terminalProposal.rev=bpRev;
+        proposalGold=win?battle.goldReward():0;
+        proposalHp=Math.max(0,battle.playerHp);
+        proposalMaxHp=Math.max(1,battle.playerMaxHp);
+        if(win&&battle.enemy!=null&&battle.enemy.tier!=null&&battle.enemy.tier.startsWith("elite")){
+            Object drop=data.rollEliteDrop(store,rnd);
+            if(drop==null)proposalGold+=data.eliteGold/2;
+            else if(drop instanceof GameData.Special)proposalSpecial=((GameData.Special)drop).id;
+            else if(drop instanceof GameData.Item)proposalItem=((GameData.Item)drop).id;
+        }
+        if(!win&&mimicFight){
+            proposalMaxHp=Math.max(1,proposalMaxHp/2);
+            proposalHp=Math.min(proposalHp,proposalMaxHp);
         }
     }
 
-    /**
-     * 精英掉落：打赢精英怪当场给一件东西，并写进存档。
-     *
-     * 只对 tier 以 elite 开头的敌人触发（colossus / judge）。普通怪、
-     * boss、宝箱怪都不掉 —— 掉落如果人人都有，就不再是「值得去赌的格子」。
-     *
-     * 为什么在这里而不是 GBattle 里：掉落是「这一局的地图进度」的一部分，
-     * 和金币一样属于结算界面的事；GBattle 只管战斗规则，不该知道排行榜、
-     * 存档和卡片池。
-     */
-    private void addEliteDrop() {
-        if (battle == null || battle.enemy == null) return;
-        String tier = battle.enemy.tier == null ? "" : battle.enemy.tier;
-        if (!tier.startsWith("elite")) return;
-
-        Object drop = data.rollEliteDrop(store, rnd);
-        if (drop == null) {
-            // 特殊词和道具都集齐了。给一笔补偿金币，不让精英白打。
-            int bonus = data.eliteGold / 2;
-            store.addGold(bonus);
-            TextView t = tv("🏆 精英掉落：所有特殊词与道具都已集齐，补偿 +"
-                    + bonus + " 金币", 13, C_AMBER);
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(0, dp(6), 0, dp(6));
-            optRow.addView(t);
-            return;
-        }
-
-        TextView head = tv("🏆 精英掉落", 15, C_AMBER);
-        head.setTypeface(Typeface.DEFAULT_BOLD);
-        head.setGravity(Gravity.CENTER);
-        head.setPadding(0, dp(8), 0, dp(2));
-        optRow.addView(head);
-
-        if (drop instanceof GameData.Special) {
-            GameData.Special sp = (GameData.Special) drop;
-            store.addSpecial(sp.id);
-            TextView n = tv("【" + sp.nameEn + "】特殊词 · 永久被动", 14, C_TEAL);
-            n.setGravity(Gravity.CENTER);
-            optRow.addView(n);
-            TextView e = tv(sp.effect, 12.5f, C_FG2);
-            e.setGravity(Gravity.CENTER);
-            optRow.addView(e);
-        } else if (drop instanceof GameData.Item) {
-            GameData.Item it = (GameData.Item) drop;
-            store.addItem(it.id);
-            TextView n = tv("【" + it.nameEn + "】道具 · 一次性", 14, C_TEAL);
-            n.setGravity(Gravity.CENTER);
-            optRow.addView(n);
-            TextView e = tv(it.desc, 12.5f, C_FG2);
-            e.setGravity(Gravity.CENTER);
-            optRow.addView(e);
+    private void settleTerminal(){
+        if(terminalProposal==null)return;
+        terminalResult=store.settleBattle(terminalProposal,proposalGold,proposalSpecial,proposalItem,mimicFight,proposalMaxHp,proposalHp);
+        if(terminalResult!=null){
+            battle.playerMaxHp=terminalResult.playerMaxHp;
+            battle.playerHp=terminalResult.playerHp;
+            tvPlayerHp.setText(battle.playerHp+" / "+battle.playerMaxHp);
+            tvPlayerHp.setContentDescription("玩家生命 "+battle.playerHp+"/"+battle.playerMaxHp);
+            syncHpBar();
         }
     }
 
-    /**
-     * 把这一场记进本地并按天聚合，然后后台补传。
-     *
-     * 为什么用「增量」而不是直接读累计值：right()/wrong()/gold() 都是
-     * 这台手机的累计数（一个月的量）。直接上报会让今天凭空涨几千分，
-     * 排行榜立刻变成「谁玩得久谁第一」，和当天表现无关。
-     *
-     * 失败静默：成绩存本地就够了，上传失败不该弹窗打断玩家。
-     */
-    private void recordBattle(boolean win) {
-        try {
-            if (bpRev == null || bpRev.isEmpty()) return;
-            GStore.Battle b = new GStore.Battle();
-            b.day = com.zsb.plan.StateLogic.todayIso();
-            // ── 爬塔进度用「总层数」而不是 layer() ──────────────
-            //
-            // 这是排行榜一直没数据的真正原因。store.layer() 只在
-            // 一整张地图走到尽头时才 +1（见 GModeView.advanceStep），
-            // 而一张图有好几层 —— 大多数玩家整局都停在第 0 层。
-            // 于是一路爬到第 8 层的人，榜上显示的还是「第 1 层」，
-            // 看起来就像没同步。
-            //
-            // 真实爬塔进度 = layer() * 每层行数 + curRow()。
-            // 这样既包括跨地图的层数，也包括地图内已经走过的行数，
-            // 和玩家在界面上看到的 Lv. 对得上。
-            // 层数口径统一走 store.floorIndex()，不再在这里重算。
-            // 之前战斗强度、商店价格、顶栏、排行榜各算一套，
-            // 同一个「第 3 层」在不同地方指的东西不一样。
-            b.floor = store.floorIndex();
-            b.node = store.layer();   // 第几张地图 —— 排行榜也要能看到
-            b.win = win;
-            b.gold = Math.max(0, store.gold() - bpGold0);
-            b.right = Math.max(0, store.right() - bpRight0);
-            b.wrong = Math.max(0, store.wrong() - bpWrong0);
-            b.ms = Math.max(0, System.currentTimeMillis() - bpT0);
-            b.started = bpT0;
-            b.rev = bpRev;
-            // 一题都没答就结束的战斗（全程「直接攻击」）也记。
-            //
-            // 原来这里要求 total()>0，理由是"服务端会拒收"。但站在玩家
-            // 角度看这是错的：他确实爬到了第几层、确实打完了这场，
-            // 排行榜却完全没有他 —— 表现就是"我的爬塔记录没同步"。
-            // 战败的那一场更冤：输了本来就掉层，干脆连存在感都没有。
-            //
-            // 现在一律记录；服务端若因题目数太少而忽略，那是它的判断，
-            // 客户端不该提前替它扔掉玩家的成绩。
-            store.addBattle(b);
-        } catch (Exception ignored) {
-            // 记不上不能影响玩家继续玩
-        }
-        // 不再在战斗结束时自动上报 —— 排行榜改成玩家主动上传（见 BoardView.doUpload）。
-        // 原来每打一场就传一条，服务端按条累加，于是榜上是「一堆散记录
-        // 加起来的数」，玩家看到的金币/层数和自己界面对不上。
-    }
+
+
+
 
     public Runnable onFinish;
     public void setOnFinish(Runnable r) { onFinish = r; }
@@ -1671,7 +1513,11 @@ public class GBattleView extends LinearLayout {
         size.topMargin = dp(4);
         size.bottomMargin = dp(5);
         result.setLayoutParams(size);
-        result.setOnClickListener(v -> action.run());
+        final int epoch = viewEpoch;
+        result.setOnClickListener(v -> {
+            if (epoch != viewEpoch || detached || interactionLocked || !v.isAttachedToWindow()) return;
+            action.run();
+        });
         return result;
     }
 
@@ -1699,14 +1545,7 @@ public class GBattleView extends LinearLayout {
      * 不能直接显示 enemy.atk —— 答错会让伤害翻倍（wrongDamageMultiplier），
      * 意图写着 8 结果打 16，玩家会以为是 bug。预告必须预报真实数值。
      */
-    private int enemyAtk() {
-        if (battle == null || battle.enemy == null) return 0;
-        int dmg = battle.enemy.atk;
-        if (battle.wrongDoubled) {
-            dmg = (int) Math.round(dmg * data.wrongDamageMultiplier);
-        }
-        return dmg;
-    }
+    private int enemyAtk() { return battle == null ? 0 : battle.enemyIntent().damage; }
 
     // ── 受击表现实现 ─────────────────────────────────────
 
@@ -1737,116 +1576,16 @@ public class GBattleView extends LinearLayout {
         v.setLayoutParams(lp);
     }
 
-    /**
-     * 敌人攻击表现：后撤蓄力 → 前冲 → 命中反馈 → 回位。
-     *
-     * 用 View 的 translationX/scaleX/scaleY，不需要 Canvas 重绘循环，
-     * 也不用引入动画库 —— 这套属性从 API 11 就有。
-     * 全程 420ms，命中点在第 190ms。
-     */
-    private void enemyStrike(final Runnable onHit) {
-        if (sprite == null) { if (onHit != null) onHit.run(); return; }
 
-        float back = dp(8);
-        float hit = -dp(22);
 
-        // ① 蓄力后撤 0~110ms
-        sprite.animate().translationX(back).scaleX(1.10f).scaleY(0.92f)
-                .setDuration(110).withEndAction(new Runnable() {
-            @Override public void run() {
-                // ② 前冲 110~190ms
-                sprite.animate().translationX(hit).scaleX(1.18f).scaleY(0.86f)
-                        .setDuration(80).withEndAction(new Runnable() {
-                    @Override public void run() {
-                        // ③ 命中：扣血已由引擎完成，这里只负责"演"
-                        if (onHit != null) onHit.run();
-                        // ④ 回位 190~420ms
-                        sprite.animate().translationX(0f).scaleX(1f).scaleY(1f)
-                                .setDuration(230).start();
-                    }
-                }).start();
-            }
-        }).start();
 
-        // 精灵动作同步：攻击帧
-        sprite.play("attack");
-    }
 
-    /**
-     * 玩家受击的完整表现：闪红 + 抖动 + 残影 + 飘字。
-     * 所有子效果都是独立的 View 属性，互不阻塞。
-     */
-    private void playerHurtFx(int dmg) {
-        if (dmg <= 0) return;
 
-        // ① 屏幕闪红：淡入 60ms，淡出 260ms
-        if (flashView != null && flashView.getParent() != null) {
-            flashView.setVisibility(VISIBLE);
-            flashView.setAlpha(0f);
-            flashView.animate().alpha(0.32f).setDuration(60)
-                    .withEndAction(new Runnable() {
-                @Override public void run() {
-                    flashView.animate().alpha(0f).setDuration(260)
-                            .withEndAction(new Runnable() {
-                        @Override public void run() {
-                            flashView.setVisibility(GONE);
-                        }
-                    }).start();
-                }
-            }).start();
-        }
 
-        // ② 血条抖动（左右各 6dp，衰减）
-        shakeRow();
 
-        // ③ 残影从当前值开始追赶真实血量
-        if (battle != null) {
-            int max = Math.max(1, battle.playerMaxHp);
-            hpTrail = Math.max(hpTrail, (battle.playerHp + dmg) / (float) max);
-            hpTrailStart = android.os.SystemClock.uptimeMillis() + 220;  // 停 220ms 再追
-        }
-        startFx();
 
-        // ④ 伤害飘字
-        floatDamage(dmg);
-    }
 
-    /** 血条容器左右抖动，衰减到 0。 */
-    private void shakeRow() {
-        if (midRow == null) return;
-        final float[] seq = { -6f, 6f, -5f, 5f, -3f, 3f, -1.5f, 1.5f, 0f };
-        for (int i = 0; i < seq.length; i++) {
-            final float dx = dp(seq[i]);
-            midRow.postDelayed(new Runnable() {
-                @Override public void run() { midRow.setTranslationX(dx); }
-            }, i * 32L);
-        }
-    }
 
-    /** 伤害数字从血条处飘起并淡出。 */
-    private void floatDamage(int dmg) {
-        if (midRow == null || midRow.getParent() == null) return;
-        final TextView ft = tv("-" + dmg, 22, C_RED);
-        ft.setTypeface(Typeface.DEFAULT_BOLD);
-        ft.setAlpha(1f);
-        midRow.post(new Runnable() {
-            @Override public void run() {
-                try {
-                    ((ViewGroup) midRow.getParent()).addView(ft,
-                            new LinearLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                                    ViewGroup.LayoutParams.WRAP_CONTENT));
-                } catch (Throwable ignored) { return; }
-                ft.animate().translationY(-dp(40)).alpha(0f)
-                        .setDuration(760).withEndAction(new Runnable() {
-                    @Override public void run() {
-                        ViewGroup p = (ViewGroup) ft.getParent();
-                        if (p != null) p.removeView(ft);
-                    }
-                }).start();
-            }
-        });
-    }
 
     private void startFx() {
         if (fxRunning) return;
@@ -1906,8 +1645,8 @@ public class GBattleView extends LinearLayout {
             return;
         }
         tvResonance.setVisibility(VISIBLE);
-        tvResonance.setText("⚡ 共鸣待发：" + battle.resonance.en
-                + "　—　打出与它同义的词可暴击 ×" + (int) Math.round(battle.resonanceMul * 100) / 100.0);
+        tvResonance.setText((battle.resonanceUsedThisTurn ? "⚡ 下回合共鸣：" : "⚡ 共鸣待发：") + battle.resonance.en
+                + "　—　同义词可触发 ×" + (int) Math.round(battle.resonanceMul * 100) / 100.0);
     }
 
     /**
@@ -1919,15 +1658,27 @@ public class GBattleView extends LinearLayout {
      */
     @Override
     protected void onDetachedFromWindow() {
-        removeCallbacks(fxTick);
-        fxRunning = false;
-        if (sprite != null) {
-            sprite.animate().cancel();
-            sprite.setTranslationX(0f);
-            sprite.setScaleX(1f);
-            sprite.setScaleY(1f);
+        detached=true;viewEpoch++;
+        clearDrag();hideOverlay();
+        if(unlockAction!=null)removeCallbacks(unlockAction);
+        unlockAction=null;interactionLocked=false;
+        removeCallbacks(fxTick);fxRunning=false;
+        for(int i=tableFrame.getChildCount()-1;i>=0;i--){
+            View child=tableFrame.getChildAt(i);
+            if("impact".equals(child.getTag())){child.animate().cancel();tableFrame.removeViewAt(i);}
         }
-        if (midRow != null) midRow.setTranslationX(0f);
+        if(sprite!=null){
+            sprite.animate().cancel();sprite.setTranslationX(0f);sprite.setScaleX(1f);sprite.setScaleY(1f);
+        }
+        if(midRow!=null)midRow.setTranslationX(0f);
         super.onDetachedFromWindow();
+    }
+
+    @Override protected void onAttachedToWindow(){
+        super.onAttachedToWindow();
+        if(detached){
+            detached=false;
+            if(battle!=null){sprite.play(battle.over()?battle.won()?"death":"attack":"idle",battle.over()?null:"idle");render();}
+        }
     }
 }

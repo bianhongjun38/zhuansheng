@@ -42,6 +42,153 @@ public class GBattle {
     public int turn;
     public int phase = PHASE_CHOOSE;
     public int energy, energyMax = 3;
+    private boolean manualTurnEnd = false;
+    private boolean directAvailable = true;
+
+    /** New card-table mode. Input commits do not implicitly advance a player turn. */
+    public void setManualTurnEnd(boolean enabled) {
+        if (over() || manualTurnEnd == enabled) return;
+        manualTurnEnd = enabled;
+        if (enabled && phase == PHASE_CHOOSE) {
+            offerModifier(0);
+            phase = PHASE_PLAY;
+        }
+    }
+
+    public boolean manualTurnEnd() { return manualTurnEnd; }
+
+    /** The engine, not the view, decides whether a particular real card can be committed. */
+    public int cardCost(GCard c) {
+        if (c == null) return -1;
+        if (c.isWord() && c.cn != null && !c.cn.trim().isEmpty()) return 1;
+        if (c.isAdverb() && !modifierText(c).isEmpty()) {
+            return spThorough && adverbFreeLeft ? 0 : 1;
+        }
+        return -1;
+    }
+
+    public boolean canPlayCard(GCard c) {
+        if (phase != PHASE_PLAY || over() || c == null || !hand.contains(c)) return false;
+        int cost = cardCost(c);
+        return cost >= 0 && energy >= cost && (!c.isWord() || !attackBlocked());
+    }
+
+    public boolean canDirectAttack() {
+        return !over() && !attackBlocked()
+                && (phase == PHASE_CHOOSE || (manualTurnEnd && phase == PHASE_PLAY && directAvailable));
+    }
+
+    public int baseStrikeDamage() {
+        return (int) Math.round(G.baseDamage * levelDamageMul());
+    }
+
+    public int directDamage() { return Math.max(4, G.baseDamage / 3); }
+
+    public boolean linksResonance(GCard c) {
+        return c != null && c.isWord() && resonance != null && !resonanceUsedThisTurn
+                && G.synonym(resonance.id, c.id);
+    }
+
+    public boolean linksChain(GCard c) {
+        return c != null && c.isWord() && lastPlayed != null
+                && (G.synonym(lastPlayed.id, c.id) || (spFundamental && !spLiteral
+                && lastPlayed.pos != null && lastPlayed.pos.equals(c.pos)));
+    }
+
+    /**
+     * Only expose modifiers whose real effects are implemented and described exactly here.
+     * The vocabulary deck still draws from the whole word pool; do not pretend a finite
+     * draw pile exists. One modifier can replace an ordinary newly drawn card per turn.
+     */
+    public String modifierText(GCard c) {
+        switch (G.adverbEffect(c)) {
+            case "chargeDown1_dmgDown30": return "敌人充能 −1 · 本回合词牌伤害倍率 ×0.7";
+            case "noCharge_noAttack": return "本回合敌人跳过行动 · 你不能再用词牌攻击";
+            case "true20_discard1": return "直接造成 20 伤害 · 额外弃掉第一张手牌";
+            case "redrawHand_chargeUp1": return "重抽手牌 · 敌人充能 +1";
+            case "draw2_dmgHalf": return "抽至多 2 张新词牌 · 本回合词牌伤害倍率 ×0.5";
+            case "heal15orClearCharge": return "随机回复至多 15 生命，或清空敌人充能";
+            case "guaranteedCrit_chargeUp1": return "下一张词牌必暴击 · 敌人充能 +1";
+            default: return "";
+        }
+    }
+
+    public boolean playAdverbCard(GCard c) {
+        if (c == null || !c.isAdverb() || !canPlayCard(c)) return false;
+        int cost = cardCost(c);
+        String text = modifierText(c);
+        if (!hand.remove(c)) return false;
+        energy -= cost;
+        if (cost == 0) adverbFreeLeft = false;
+        directAvailable = false;
+        discard.add(c);
+        applyAdverb(G.adverbEffect(c));
+        lastMsg = c.en + " · " + text;
+        finishExhaustedTurn();
+        return true;
+    }
+
+    private void offerModifier(int protectedPrefix) {
+        if (!manualTurnEnd || hand.size() < 4 || G.adverbs.isEmpty()) return;
+        for (GCard c : hand) if (c.isAdverb()) return;
+        ArrayList<GCard> usable = new ArrayList<>();
+        for (GCard c : G.adverbs) {
+            if (modifierText(c).isEmpty() || kept.contains(c)) continue;
+            boolean conflict = false;
+            for (GCard h : hand) if (h.id.equals(c.id)) { conflict = true; break; }
+            for (GCard h : kept) if (h.id.equals(c.id)) { conflict = true; break; }
+            if (!conflict) usable.add(c);
+        }
+        if (usable.isEmpty()) return;
+        // Keep reserved cards and the synonym guarantee; replace only a new, ordinary draw.
+        for (int i = hand.size() - 1; i >= protectedPrefix; i--) {
+            GCard h = hand.get(i);
+            if (!h.isWord() || linksResonance(h)) continue;
+            boolean linked = false;
+            for (GCard other : hand) if (other != h && other.isWord() && G.synonym(h.id,other.id)) linked = true;
+            for (GCard other : kept) if (other.isWord() && G.synonym(h.id,other.id)) linked = true;
+            if (linked) continue;
+            hand.set(i, usable.get(rnd.nextInt(usable.size())));
+            return;
+        }
+    }
+
+    private void addNewWords(int count) {
+        java.util.Set<String> held = new java.util.HashSet<>();
+        for (GCard c : hand) held.add(c.id);
+        for (GCard c : kept) held.add(c.id);
+        hand.addAll(G.drawCardsWithSyn(count, rnd, resonance, 0.0, held));
+    }
+
+    private void finishExhaustedTurn() {
+        if (!manualTurnEnd && !over() && (energy <= 0 || hand.isEmpty())) endTurn(false);
+    }
+
+    /** Exact, side-effect-free forecast for pressing End Turn now. */
+    public static final class EnemyIntent {
+        public final boolean willAttack, interrupted, shielded;
+        public final int chargeRemaining, damage;
+        EnemyIntent(boolean willAttack, boolean interrupted, boolean shielded,
+                    int chargeRemaining, int damage) {
+            this.willAttack = willAttack; this.interrupted = interrupted;
+            this.shielded = shielded; this.chargeRemaining = chargeRemaining; this.damage = damage;
+        }
+    }
+
+    private int enemyDamage() {
+        int dmg = enemy == null ? 10 : scaleAtk(enemy.atk, Math.max(0, enemyLayer));
+        if (G.SK_ECHO.equals(enemySkill) && lastPlayed != null) dmg = G.baseDamage;
+        if (spVigorous) dmg = Math.max(1, dmg / 2);
+        if (wrongDoubled) dmg = (int) Math.round(dmg * G.wrongDamageMultiplier);
+        return dmg;
+    }
+
+    public EnemyIntent enemyIntent() {
+        if (over() || skipEnemyCharge) return new EnemyIntent(false, skipEnemyCharge, false, 0, 0);
+        int remaining = Math.max(1, enemyChargeNeed - enemyCharge);
+        boolean attack = remaining <= 1;
+        return new EnemyIntent(attack, false, attack && itemShield, remaining, enemyDamage());
+    }
 
     // ── 等级（Lv.）──────────────────────────────────────────
     //
@@ -329,7 +476,7 @@ public class GBattle {
      *
      * 界面上用它决定那个按钮显不显示。
      */
-    public boolean canUltimate() { return spUltimate && !ultimateUsedThisFloor; }
+    public boolean canUltimate() { return !over() && (phase == PHASE_PLAY || phase == PHASE_CHOOSE) && spUltimate && !ultimateUsedThisFloor; }
 
     /**
      * 发动「终极」：本回合伤害 ×3，每层一次。
@@ -367,7 +514,7 @@ public class GBattle {
      * 道具是一次性的，用掉就没了 —— 所以这里必须从存档里删掉。
      */
     public boolean useItem(String id) {
-        if (id == null || id.isEmpty()) return false;
+        if (over() || (phase != PHASE_CHOOSE && phase != PHASE_PLAY) || id == null || id.isEmpty()) return false;
         GStore st = (G == null) ? null : G.storeRef;
         if (st == null || !st.hasItem(id)) return false;
         if ("nevertheless".equals(id)) {
@@ -383,7 +530,8 @@ public class GBattle {
             return true;
         }
         if ("anyway".equals(id)) {
-            hand.addAll(G.drawCards(3, rnd));
+            if (manualTurnEnd) addNewWords(3);
+            else hand.addAll(G.drawCards(3, rnd));
             st.removeItem(id);
             lastMsg = "【道具】Anyway：抽 3 张牌";
             return true;
@@ -425,6 +573,7 @@ public class GBattle {
     // ── 回合开始 ─────────────────────────────────────────
 
     private void startTurn() {
+        directAvailable = true;
         turnDamageMul = 1.0;
         turnFlatBonus = 0;
         critReady = false;
@@ -453,6 +602,7 @@ public class GBattle {
         // 保下来的牌先回手
         hand.clear();
         if (!kept.isEmpty()) { hand.addAll(kept); kept.clear(); }
+        int heldCount = hand.size();
 
         // abundant：起手多抽 2 张（精英掉落的特殊词）
         extraDraw = spAbundant ? 2 : 0;
@@ -468,18 +618,20 @@ public class GBattle {
             for (GCard hc : hand) hold.add(hc.id);
             hand.addAll(G.drawCardsWithSyn(need, rnd, resonance, 0.55, hold));
         }
+        offerModifier(heldCount);
         // 词汇吞噬者：发完牌才真的有牌可吃
         consumeDevour();
         // 语序织者：手牌发完再打乱顺序（见 applyScramble）。
         // ⚠ 必须在 hand.clear() 和发牌**之后** —— 写在前面会被 clear() 直接清掉，
         // 第一版就是写早了，技能等于不存在，测试也测不出来（因为手牌本来就在变）。
         applyScramble();
-        phase = PHASE_CHOOSE;
+        phase = manualTurnEnd ? PHASE_PLAY : PHASE_CHOOSE;
     }
 
     // ── 玩家动作 ─────────────────────────────────────────
 
     public void chooseAttack() {
+        if (phase != PHASE_CHOOSE || over()) return;
         phase = PHASE_PLAY;
         lastMsg = "选择一张牌出击";
     }
@@ -510,6 +662,7 @@ public class GBattle {
         if (phase == PHASE_KEEP) return false;
 
         energy -= keepEnergyCost;
+        directAvailable = false;
         keepBatches++;
         phase = PHASE_KEEP;
         lastMsg = "保牌　−" + keepEnergyCost + " 能量　选最多 "
@@ -603,7 +756,7 @@ public class GBattle {
         phase = PHASE_PLAY;
         lastMsg = "已保 " + kept.size() + " 张（下回合回手）　手牌已重洗 "
                 + hand.size() + " 张　余 " + energy + " 能量";
-        if (energy <= 0) endTurn(false);
+        if (!manualTurnEnd && energy <= 0) endTurn(false);
     }
 
     /**
@@ -634,8 +787,9 @@ public class GBattle {
      * 返回造成的伤害。
      */
     public int playCard(GCard c) {
-        if (phase != PHASE_PLAY) return 0;
+        if (c == null || !c.isWord() || !canPlayCard(c)) return 0;
         if (!hand.remove(c)) return 0;
+        directAvailable = false;
 
         int dmg = attackBlocked() ? 0 : G.baseDamage;
 
@@ -769,8 +923,7 @@ public class GBattle {
 
         // 牌回了手，手牌就不是空的 —— 余额判定要按「能量用光」算，
         // 否则重铸出来的那张牌会被直接弃掉，等于机制没生效。
-        if (energy <= 0) endTurn(false);
-        else if (hand.isEmpty()) endTurn(false);
+        finishExhaustedTurn();
         return dmg;
     }
 
@@ -792,8 +945,11 @@ public class GBattle {
      * 等价于「不被任何减免吃掉」—— 这里直接写敌血，不再经过任何倍率。
      */
     public int playCardOverload(GCard c, int senseIndex) {
-        if (phase != PHASE_PLAY) return 0;
+        if (c == null || !c.isWord() || !canPlayCard(c)) return 0;
+        if (manualTurnEnd && (senseIndex < 1 || senseIndex >= c.senseCount()
+                || c.senseText(senseIndex).isEmpty())) return 0;
         if (!hand.remove(c)) return 0;
+        directAvailable = false;
 
         int base = attackBlocked() ? 0 : G.baseDamage;
         int dmg = (int) Math.round(base * overloadMul * levelDamageMul());
@@ -812,7 +968,7 @@ public class GBattle {
                 + "）  真实伤害 " + dmg;
 
         if (enemyHp <= 0) { enemyHp = 0; phase = PHASE_WIN; saveHp(); }
-        else if (energy <= 0 || hand.isEmpty()) endTurn(false);
+        else finishExhaustedTurn();
         return dmg;
     }
 
@@ -828,14 +984,17 @@ public class GBattle {
      * 过载是玩家主动加注，赌错了就该当场付钱，而不是让敌人变强。
      */
     public void onOverloadWrong(GCard c) {
-        if (c != null) { hand.remove(c); discard.add(c); }
+        if (c == null || !c.isWord() || !canPlayCard(c)) return;
+        if (!hand.remove(c)) return;
+        directAvailable = false;
+        discard.add(c);
         playerHp -= overloadWrongSelfDamage;
         lastWasOverload = true;
         streak = 0;
         lastMsg = "✗ 僻义答错：" + (c == null ? "" : c.en)
                 + "  自伤 " + overloadWrongSelfDamage;
         if (playerHp <= 0) { playerHp = 0; phase = PHASE_LOSE; saveHp(); }
-        else if (hand.isEmpty()) endTurn(false);
+        else if (!manualTurnEnd && hand.isEmpty()) endTurn(false);
     }
 
     /**
@@ -850,18 +1009,22 @@ public class GBattle {
      * 手牌上限 5，所以一回合最多错 5 次，错满就只能直接攻击或结束回合。
      */
     public void onWrong(GCard c) {
+        if (c == null || !c.isWord() || !canPlayCard(c)) return;
+        directAvailable = false;
         enemyCharge += G.wrongChargeUp;
         wrongDoubled = true;
         streak = 0;          // 连对断了：三连打断必须一次都不错才成立
         if (c != null) { hand.remove(c); discard.add(c); }
         lastMsg = "答错：" + (c == null ? "" : c.en) + "  敌人充能 +"
                 + G.wrongChargeUp + "，下次伤害翻倍";
-        if (hand.isEmpty()) endTurn(false);
+        if (!manualTurnEnd && hand.isEmpty()) endTurn(false);
     }
 
     /** 直接攻击（不出牌、跳过答题），造成小量固定伤害。 */
     public int attackDirect() {
-        int dmg = Math.max(4, G.baseDamage / 3);
+        if (!canDirectAttack()) return 0;
+        directAvailable = false;
+        int dmg = directDamage();
         enemyHp -= dmg;
         lastMsg = "直接攻击 " + dmg + " 伤害";
         // 修饰包 P4：直接攻击终结战斗同样要落档血量（理由见 true20_discard1）。
@@ -914,6 +1077,7 @@ public class GBattle {
                 break;
             case "noCharge_noAttack":
                 skipEnemyCharge = true;
+                noAttackThisTurn = true;
                 break;
             case "true20_discard1":
                 enemyHp -= 20;
@@ -940,11 +1104,13 @@ public class GBattle {
             case "redrawHand_chargeUp1":
                 discard.addAll(hand);
                 hand.clear();
-                hand.addAll(G.drawCards(G.handSize, rnd));
+                if (manualTurnEnd) addNewWords(Math.max(0, G.handSize - kept.size()));
+                else hand.addAll(G.drawCards(G.handSize, rnd));
                 enemyCharge += 1;
                 break;
             case "draw2_dmgHalf":
-                hand.addAll(G.drawCards(2, rnd));
+                if (manualTurnEnd) addNewWords(2);
+                else hand.addAll(G.drawCards(2, rnd));
                 turnDamageMul *= 0.5;
                 break;
             case "chargeDownPerCard_dmg40":
@@ -982,7 +1148,7 @@ public class GBattle {
     // ── 回合结束 / 敌人行动 ──────────────────────────────
 
     public void endTurn(boolean fromKeep) {
-        if (phase == PHASE_WIN || phase == PHASE_LOSE) return;
+        if (phase == PHASE_WIN || phase == PHASE_LOSE || (manualTurnEnd && phase == PHASE_KEEP)) return;
         if (!fromKeep) discard.addAll(hand);
         hand.clear();
 
@@ -1003,12 +1169,9 @@ public class GBattle {
         if (enemyCharge < enemyChargeNeed) return;
 
         enemyCharge = 0;
-        int dmg = enemy == null ? 10 : scaleAtk(enemy.atk, Math.max(0, enemyLayer));
-        // 回声傀儡：这一下改成复述你上一张牌（替换而非叠加，理由见 echoDamageInstead）
-        dmg = echoDamageInstead(dmg);
-        // vigorous：答错的代价减半（敌人伤害砍一半，最低 1）
-        if (spVigorous) dmg = Math.max(1, dmg / 2);
-        if (wrongDoubled) { dmg = (int) Math.round(dmg * G.wrongDamageMultiplier); wrongDoubled = false; }
+        int dmg = enemyDamage();
+        if (G.SK_ECHO.equals(enemySkill) && lastPlayed != null) echoDamage = G.baseDamage;
+        if (wrongDoubled) wrongDoubled = false;
 
         // 道具「尽管如此」（nevertheless）：本场免疫一次伤害。
         // 必须在扣血之前拦，扣完再补回来会把 playerHp 打成 0 触发 PHASE_LOSE。

@@ -152,7 +152,8 @@ public class GSprite extends View {
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
-            if (actionCount <= 0) return;
+            if (actionCount <= 0 || (android.os.Build.VERSION.SDK_INT >= 26
+                    && !android.animation.ValueAnimator.areAnimatorsEnabled())) return;
             frame++;
             if (frame >= actionCount) {
                 if (loop) {
@@ -174,7 +175,8 @@ public class GSprite extends View {
 
     private void restartTicker() {
         h.removeCallbacks(ticker);
-        if (actionCount > 1) h.postDelayed(ticker, frameMs);
+        if (actionCount > 1 && (android.os.Build.VERSION.SDK_INT < 26
+                || android.animation.ValueAnimator.areAnimatorsEnabled())) h.postDelayed(ticker, frameMs);
     }
 
     @Override

@@ -257,6 +257,63 @@ public class GQuiz {
         return meaningQ(target);
     }
 
+    /** Card-first casting still requires an actual answer to unlock the selected word. */
+    public static final int MODE_CARD_MEANING = 5;
+
+    public Q makeForCard(GCard target) {
+        if (target == null || !target.isWord()) return null;
+        String right = firstSense(target.cn);
+        if (right.isEmpty()) return null;
+        List<String> targetMeanings = new ArrayList<>();
+        targetMeanings.add(right);
+        addMeaningAliases(targetMeanings, target.cn);
+        // Distinct source rows may share a spelling (capital/首都 vs 资本).
+        for (GCard alias : G.words) {
+            if (alias == null || !alias.id.equals(target.id)) continue;
+            addMeaningAliases(targetMeanings, alias.cn);
+            for (int i = 0; i < alias.senseCount(); i++)
+                addMeaningAliases(targetMeanings, alias.senseText(i));
+        }
+        for (int i = 0; i < target.senseCount(); i++)
+            addMeaningAliases(targetMeanings, target.senseText(i));
+        List<String> options = new ArrayList<>();
+        options.add(right);
+        List<GCard> pool = new ArrayList<>(G.words);
+        Collections.shuffle(pool, rnd);
+        // Prefer distractors with the same part of speech; then use other unambiguous entries.
+        for (int pass = 0; pass < 2 && options.size() < 4; pass++) {
+            for (GCard other : pool) {
+                if (other == null || !other.isWord() || other.id.equals(target.id)
+                        || G.synonym(other.id, target.id)) continue;
+                if (pass == 0 && !other.pos.equals(target.pos)) continue;
+                String candidate = firstSense(other.cn);
+                if (candidate.isEmpty() || hasSame(targetMeanings, candidate)
+                        || hasSame(options, candidate)) continue;
+                options.add(candidate);
+                if (options.size() == 4) break;
+            }
+        }
+        if (options.size() != 4) return null;
+        Collections.shuffle(options, rnd);
+        Q q = new Q();
+        q.mode = MODE_CARD_MEANING;
+        q.card = target;
+        q.prompt = target.en;
+        q.sub = (target.pos.isEmpty() ? "" : target.pos + " · ") + "选出正确释义";
+        q.options = options.toArray(new String[0]);
+        q.answer = options.indexOf(right);
+        q.explain = target.en + " = " + target.cn;
+        return q;
+    }
+
+    private static void addMeaningAliases(List<String> meanings,String raw) {
+        for (String sense : splitSenses(raw)) {
+            meanings.add(sense);
+            for (String part : sense.split("[，,、/；;]"))
+                if (!part.trim().isEmpty()) meanings.add(part.trim());
+        }
+    }
+
     // ── 题型 0：释义题 ────────────────────────────────────
     // 题面是「英文 + 中文释义」，但**把英文挖掉**，只给中文，让玩家从手里找。
     // 若直接把英文写在题面上，答案就等于写在题面上了。

@@ -242,6 +242,7 @@ public class MainActivity extends Activity {
     }
 
     private void leaveGame() {
+        if (gameView != null && gameView.cancelInteraction()) return;
         if (gameView.inBattle()) {
             toast("请完成当前战斗后再返回");
             return;

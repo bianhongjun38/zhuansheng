@@ -48,6 +48,7 @@ public class GModeView extends LinearLayout {
     private TextView headerStatus;
     private GBattleView battleView;
     private Runnable onExit;
+    private boolean routeSelectionLocked;
 
 
     public GModeView(Context c, GStore s) {
@@ -69,7 +70,9 @@ public class GModeView extends LinearLayout {
         TextView back = StudyUI.button(getContext(), "‹", C_BG2, C_PURPLE);
         back.setTextSize(26);
         back.setContentDescription("返回学习");
-        back.setOnClickListener(v -> { if (onExit != null) onExit.run(); });
+        back.setOnClickListener(v -> {
+            if (!cancelInteraction() && onExit != null) onExit.run();
+        });
         head.addView(back, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout labels = new LinearLayout(getContext());
@@ -114,91 +117,125 @@ public class GModeView extends LinearLayout {
             return;
         }
         if (scroller != null) scroller.setVisibility(View.VISIBLE);
-        restoreUnfinishedFight();
-        if (battleView == null) renderMap();
+        if (!restoreUnfinishedFight()) renderMap();
     }
 
     /**
-     * 进程被杀后重进：把「打到一半」的那一格退回去重新打。
-     *
-     * 为什么要这么做：enterNode() 一开始就 setPos + markVisited，
-     * 于是「进入战斗」和「通过这一格」在存档里长得一模一样。
-     * 战斗状态又只活在 GBattleView 实例里，进程一死就全丢 ——
-     * 重进时程序认为这一格已经过了，玩家白拿一个节点，就是用户说的
-     * 「上一个怪就自动过关了」。
-     *
-     * 现在开战前把节点写进 store.battleNode()，只有在玩家点「继续」
-     * （advanceAfterBattle）时才清。重进时若 battleNode 还在，
-     * 就说明那一场没打完：位置退回该格、取消「已通过」标记，重新开战。
+     * On process restart, redisplay a terminal result before showing the route; otherwise
+     * restart ONLY the unfinished encounter. Never reroll its enemy or pay a reward again.
+     * Legacy markers lacking an enemy/id acquire them at the first restore.
      */
-    private void restoreUnfinishedFight() {
+    private boolean restoreUnfinishedFight() {
+        GStore.BattleResult result = store.currentBattleResult();
+        if (result != null) {
+            showRestoredResult(result);
+            return true;
+        }
+        if (store.hasBattleResult()) {
+            showRecoveryProblem("战斗结果无法读取。未重新结算，也未删除存档。");
+            return true;
+        }
+
         String raw = store.battleNode();
-        if (raw == null || raw.isEmpty()) return;
-        String[] parts = raw.split(",");
-        if (parts.length != 2) { store.clearBattleNode(); return; }
+        // Before durable fight markers, a mimic stored only its chest gold. Recover it
+        // only if the saved player is still on a real chest node, never from stale gold alone.
+        if (raw == null || raw.isEmpty()) {
+            if (store.pendingChestGold() < 0) return false;
+            GameData.RouteMap legacyMap = loadOrMakeMap();
+            int r = store.curRow(), c = store.curCol();
+            if (legacyMap == null || r < 0 || r >= legacyMap.rows()
+                    || c < 0 || c >= legacyMap.row(r).size()
+                    || legacyMap.row(r).get(c).type != GameData.N_CHEST) {
+                // Older victorious mimic saves may retain a stale pending-chest value.
+                store.clearPendingChestGold();
+                return false;
+            }
+            raw = r + "," + c;
+        }
+
+        String[] parts = raw.split(",", -1);
         int r, c;
         try {
+            if (parts.length != 2) throw new IllegalArgumentException();
             r = Integer.parseInt(parts[0].trim());
             c = Integer.parseInt(parts[1].trim());
-        } catch (NumberFormatException ex) {
-            store.clearBattleNode();
-            return;
+        } catch (RuntimeException ex) {
+            showRecoveryProblem("战斗位置无法读取。未重新结算，也未删除存档。");
+            return true;
         }
         GameData.RouteMap map = loadOrMakeMap();
-        if (map == null || r < 0 || r >= map.rows()) {
+        if (map == null || r < 0 || r >= map.rows() || c < 0 || c >= map.row(r).size()) {
+            showRecoveryProblem("原战斗位置不存在。未重新结算，也未删除存档。");
+            return true;
+        }
+        int type = map.row(r).get(c).type;
+        // A chest marker means mimic; handle it before the non-combat branch.
+        boolean mimic = type == GameData.N_CHEST;
+        if (type == GameData.N_CAMP || type == GameData.N_SHOP || type == GameData.N_EVENT) {
+            // Not a battle marker under any supported schema. Do not skip the node.
             store.clearBattleNode();
-            return;
+            store.unmarkVisited(r, c);
+            store.setPos(r, -1);
+            return false;
         }
-        List<GameData.Node> layer = map.row(r);
-        if (layer == null || c < 0 || c >= layer.size()) {
-            store.clearBattleNode();
-            return;
+        String enemyId = store.battleEnemyId();
+        GameData.Enemy enemy = mimic ? data.enemyById("mimic")
+                : (enemyId.isEmpty() ? data.pickEnemy(type, store.floorIndex(), rnd)
+                : data.enemyById(enemyId));
+        if (enemy == null || (mimic && !enemyId.isEmpty() && !"mimic".equals(enemyId))
+                || (!mimic && "mimic".equals(enemy.id))) {
+            showRecoveryProblem("原对手暂不可用。未重新结算，也未删除存档。");
+            return true;
         }
-        int type = layer.get(c).type;
-
-        // 位置退回这一格，并抹掉「已通过」—— 这一场要重打。
-        store.setPos(r, c);
-        store.unmarkVisited(r, c);
-        store.clearBattleNode();
-        setFightNode(r, c);
-
-        // 非战斗节点不需要重打，直接按原网格状态交回地图让玩家重选。
-        if (type == GameData.N_CAMP || type == GameData.N_SHOP
-                || type == GameData.N_CHEST) {
-            clearFightNode();
-            return;
+        int chestGold = mimic ? Math.max(0, store.pendingChestGold()) : -1;
+        if (!startBattle(enemy, r, c, mimic, chestGold)) {
+            showRecoveryProblem("暂时无法保存战斗，稍后可重试。");
         }
+        return true;
+    }
 
-        // ── 宝箱怪必须原样恢复，不能重抽成普通怪 ──────────────────
-        //
-        // 宝箱节点的 type 是 N_CHEST，而 pickEnemy() 只认 N_ELITE，
-        // 其余一律落进 "mob1..3"。于是「开箱撞上宝箱怪 → 中途退出/被杀 →
-        // 重进」这条路径会变成一场普通小怪战：
-        //   · 打赢了拿的是普通奖励，pendingChestGold 已随进程丢失，
-        //     宝箱本来的金币永远拿不回来；
-        //   · 打输了走普通战败分支 resetRun()，**整局清零**——
-        //     而宝箱怪的设计是「只砍半生命上限、这一局继续」。
-        // 两条设计意图都会在进程被杀后失效。
-        //
-        // 所以宝箱节点重进一律按宝箱怪恢复；存一个"是否宝箱怪战"的标记
-        // 已经没必要 —— 节点类型本身就是这个信息，之前只是在恢复时把它
-        // 交给了一个不认宝箱的 pickEnemy。
-        if (type == GameData.N_CHEST) {
-            GameData.Enemy mim = data.enemyById("mimic");
-            if (mim != null) {
-                int g = store.pendingChestGold();
-                if (g < 0) g = 0;
-                startMimicFight(g);
-                return;
+    private void showRecoveryProblem(String message) {
+        body.removeAllViews();
+        updateHead();
+        LinearLayout card = box();
+        card.addView(title("恢复词汇塔"));
+        card.addView(sub(message));
+        card.addView(bigBtn("重试", C_PURPLE, this::show));
+        card.addView(smallBtn("重新开始路线", () -> new AlertDialog.Builder(getContext())
+                .setTitle("重新开始路线？")
+                .setMessage("这条路线的进度、金币与道具将清空。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("重新开始", (dialog, which) -> resetRoute()).show()));
+        body.addView(card);
+    }
+
+    /** A resolved battle is not restarted. Show the exact committed rewards on reopen. */
+    private void showRestoredResult(GStore.BattleResult result) {
+        body.removeAllViews();
+        updateHead();
+        LinearLayout card = box();
+        card.addView(StudyUI.text(getContext(), result.win ? "胜利" : "失败",
+                28, result.win ? C_GREEN : C_RED, true));
+        GameData.Enemy enemy = data.enemyById(result.enemyId);
+        if (enemy != null) card.addView(sub(enemy.name));
+        card.addView(sub("已恢复上次战斗结果 · 不会重复结算"));
+        if (result.win) {
+            card.addView(StudyUI.text(getContext(), "+" + result.gold + " 金币", 20, C_AMBER, true));
+            if (result.chestGold > 0) card.addView(sub("含宝箱奖励 " + result.chestGold + " 金币"));
+            for (GameData.Special drop : data.specials) {
+                if (drop.id.equals(result.specialId)) card.addView(sub("特殊词 · " + drop.nameEn));
             }
-            // 数据缺失：退回普通巢穴奖励，不给玩家卡死
-            clearFightNode();
-            return;
+            for (GameData.Item drop : data.items) {
+                if (drop.id.equals(result.itemId)) card.addView(sub("道具 · " + drop.nameEn));
+            }
+        } else if (result.mimic) {
+            card.addView(sub("宝箱怪抢走了你的力量：生命上限减半至 " + result.playerMaxHp));
+        } else {
+            card.addView(sub("本局结束，下一局从第 1 层开始。"));
         }
-
-        GameData.Enemy e = data.pickEnemy(type, store.floorIndex(), rnd);
-        if (e == null) { clearFightNode(); return; }
-        startBattle(e);
+        String label = result.win ? "继续" : result.mimic ? "继续爬塔" : "重新开始";
+        card.addView(bigBtn(label, C_PURPLE, () -> advanceAfterBattle(result.id)));
+        body.addView(card);
     }
 
     /** 战斗结束（胜/负都走这里），清掉战斗视图回到地图。 */
@@ -243,6 +280,7 @@ public class GModeView extends LinearLayout {
     // ── 地图 ─────────────────────────────────────────────
 
     private void renderMap() {
+        routeSelectionLocked = false;
         body.removeAllViews();
         updateHead();
         scroller.post(() -> scroller.scrollTo(0, 0));
@@ -512,6 +550,9 @@ public class GModeView extends LinearLayout {
      * 状态，玩家一进来就在第 1 层挑路。
      */
     private void newMap() {
+        if (routeSelectionLocked || battleView != null || !store.battleNode().isEmpty()
+                || store.hasBattleResult()) return;
+        routeSelectionLocked = true;
         // 走配置版：层数与节点权重由 cards.json 的 map 段决定，
         // 不再用硬编码的 12~14 层（原来那份配置是死配置，见 GameData 注释）
         GameData.RouteMap m = data.makeMapConfigured(rnd);
@@ -540,28 +581,47 @@ public class GModeView extends LinearLayout {
      *   宝箱       → 直接拿金币
      */
     private void enterNode(int row, int col, int type) {
-        store.setPos(row, col);
-        store.markVisited(row, col);
-
+        if (routeSelectionLocked || battleView != null || !store.battleNode().isEmpty()
+                || store.hasBattleResult()) return;
+        // Validate the current route as well as the captured click. A stale card from an old
+        // map cannot advance the run while the selection is being removed.
+        GameData.RouteMap map = loadOrMakeMap();
+        if (map == null || row < 0 || row >= map.rows() || col < 0 || col >= map.row(row).size()
+                || map.row(row).get(col).type != type) return;
+        int curRow = store.curRow(), curCol = store.curCol();
+        if (curRow < 0 || curRow >= map.rows()) return;
+        boolean choosing = curCol < 0 || curCol >= map.row(curRow).size();
+        if (choosing) {
+            if (row != curRow) return;
+        } else if (row != curRow + 1 || !map.row(curRow).get(curCol).next.contains(col)) {
+            return;
+        }
+        routeSelectionLocked = true;
         switch (type) {
             case GameData.N_CAMP:
-                showCamp();
-                return;
             case GameData.N_SHOP:
-                showShop();
-                return;
             case GameData.N_CHEST:
-                openChest();
-                return;
             case GameData.N_EVENT:
-                showEvent();
+                store.setPos(row, col);
+                store.markVisited(row, col);
+                if (type == GameData.N_CAMP) showCamp();
+                else if (type == GameData.N_SHOP) showShop();
+                else if (type == GameData.N_CHEST) openChest();
+                else showEvent();
                 return;
             default: {
-                GameData.Enemy e = data.pickEnemy(type, store.floorIndex(), rnd);
-                if (e == null) { advanceAfterNode(); return; }
-                setFightNode(row, col);
-                store.setBattleNode(row, col);
-                startBattle(e);
+                // Select enemy using the destination floor, not stale source row.
+                int floor = store.layer() * map.rows() + row;
+                GameData.Enemy e = data.pickEnemy(type, floor, rnd);
+                if (e == null) {
+                    store.setPos(row, col);
+                    store.markVisited(row, col);
+                    advanceAfterNode();
+                    return;
+                }
+                if (!startBattle(e, row, col, false, -1)) {
+                    showRecoveryProblem("暂时无法保存战斗，稍后可重试。");
+                }
             }
         }
     }
@@ -815,7 +875,10 @@ public class GModeView extends LinearLayout {
         body.addView(card);
 
         LinearLayout acts = box();
+        final boolean[] decided = { false };
         acts.addView(bigBtn("打开 · 拿 " + gold + " 金币", C_TEAL, () -> {
+            if (decided[0] || battleView != null || !store.battleNode().isEmpty()) return;
+            decided[0] = true;
             // 判定在这里：点下去才知道箱子里是不是有东西在等你
             if (data.rollMimic(rnd)) {
                 startMimicFight(gold);
@@ -824,7 +887,11 @@ public class GModeView extends LinearLayout {
             store.addGold(gold);
             flashThen("📦 获得 " + gold + " 金币", this::advanceAfterNode);
         }));
-        acts.addView(smallBtn("不打开，直接前进", this::advanceAfterNode));
+        acts.addView(smallBtn("不打开，直接前进", () -> {
+            if (decided[0]) return;
+            decided[0] = true;
+            advanceAfterNode();
+        }));
         body.addView(acts);
     }
 
@@ -870,45 +937,19 @@ public class GModeView extends LinearLayout {
         body.addView(acts);
     }
 
-    /**
-     * 宝箱怪战。
-     *
-     * 奖励用「这场战斗该给的金币」而不是开箱的 gold —— 打了一场怪，
-     * 收益应该按战斗算（和普通战斗同档），否则宝箱怪战会比普通战斗
-     * 更亏，玩家会觉得被骗了还被罚。
-     *
-     * pendingChestGold 记下宝箱原本的金额，打赢后按两者取高，
-     * 保证「开了箱子还打赢了」永远不亏。
-     */
+    /** A mimic begins with its real chest node and original chest reward saved together. */
     private void startMimicFight(int chestGold) {
+        if (battleView != null || !store.battleNode().isEmpty() || store.hasBattleResult()) return;
         GameData.Enemy e = data.enemyById("mimic");
-        if (e == null) {   // 数据缺失时退回普通开箱，不给玩家卡死
+        if (e == null) {
             store.addGold(chestGold);
             flashThen("📦 获得 " + chestGold + " 金币", this::advanceAfterNode);
             return;
         }
-        pendingChestGold = chestGold;
-        // 宝箱金额必须落盘：进程被杀后重进，内存里的 pendingChestGold
-        // 已经没了，而宝箱格已经「打开过」不会再走 openChest()。
-        // 不存下来这一份金币就永久蒸发。
-        store.setPendingChestGold(chestGold);
-        startBattle(e);
-        if (battleView == null) return;
-        battleView.setMimicFight(true);
-        // 宝箱怪战败：不掉整局，只砍半生命上限，然后继续前进。
-        battleView.setOnDefeatSoft(() -> {
-            pendingChestGold = -1;
-            store.clearPendingChestGold();
-            clearFightNode();
-            store.clearBattleNode();
-            endBattle();
-            advanceStep();
-            renderMap();
-        });
+        if (!startBattle(e, store.curRow(), store.curCol(), true, chestGold)) {
+            showRecoveryProblem("暂时无法保存宝箱怪战斗，稍后可重试。");
+        }
     }
-
-    /** 宝箱怪战里那个宝箱原本值多少金币。-1 表示不是宝箱怪战。 */
-    private int pendingChestGold = -1;
 
     /** 显示一句结果，等玩家点继续。 */
     private void flashThen(String msg, Runnable next) {
@@ -917,7 +958,12 @@ public class GModeView extends LinearLayout {
         LinearLayout card = box();
         card.addView(title(msg));
         body.addView(card);
-        body.addView(bigBtn("继续", C_PURPLE, next));
+        final boolean[] continued = { false };
+        body.addView(bigBtn("继续", C_PURPLE, () -> {
+            if (continued[0]) return;
+            continued[0] = true;
+            next.run();
+        }));
     }
 
     /** 非战斗节点处理完，推进到下一步。 */
@@ -942,45 +988,62 @@ public class GModeView extends LinearLayout {
 
     /** 是否正处在没打完的战斗里。用于拦截系统返回键。 */
     public boolean inBattle() { return battleView != null; }
+    /** System and toolbar Back share the battle's cancel-first interaction policy. */
+    public boolean cancelInteraction() {
+        return battleView != null && battleView.cancelInteraction();
+    }
     public int getFightRow() { return fightRow; }
     public int getFightCol() { return fightCol; }
     public void clearFightNode() { fightRow = -1; fightCol = -1; }
 
-    private void startBattle(GameData.Enemy e) {
+    private boolean startBattle(GameData.Enemy e, int row, int col, boolean mimic, int chestGold) {
+        if (e == null || battleView != null || store.hasBattleResult()) return false;
+        if (!store.beginBattle(row, col, e.id, chestGold)) return false;
+
+        routeSelectionLocked = true;
+        setFightNode(row, col);
         body.removeAllViews();
-        if (battleView != null) { removeView(battleView); battleView = null; }
-        // 战斗时整块替换掉地图滚动区，否则两者抢高度、战斗界面被压扁
         if (scroller != null) scroller.setVisibility(View.GONE);
         battleView = new GBattleView(getContext(), store);
-        battleView.setOnFinish(this::advanceAfterBattle);
+        final String id = store.battleId();
+        battleView.setOnFinish(() -> advanceAfterBattle(id));
+        if (mimic) {
+            battleView.setMimicFight(true); // establish loss policy even before the first render
+            battleView.setOnDefeatSoft(() -> advanceAfterBattle(id));
+        }
         battleView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         addView(battleView);
         updateHead();
         battleView.start(e);
+        return true;
     }
 
-    /**
-     * 一场战斗结束后推进地图。
-     *
-     * 这里修的是两个老 bug：
-     *   1. 原来是 raiseFloor(store.layer()) —— 参数就是自己，恒等于 0，
-     *      于是 bestFloor 永远是 0、顶栏永远显示 Lv.1。
-     *   2. 原来只做 node+1，没有任何翻层逻辑。node 走到路线最后一个节点后，
-     *      routeCard 只给 i == curNode 的节点绑定点击，而 i 最大就是 len-1，
-     *      于是节点越界、地图上一个能点的格子都没有 —— 玩家被卡死在层末。
-     */
-    private void advanceAfterBattle() {
-        // 宝箱怪打赢了：把开箱该拿的金币补上（战斗本身另有一份金币奖励，
-        // 见 GBattleView.showEnd）。两个都给，才对得起「开了箱子还打了一场」。
-        if (pendingChestGold > 0) {
-            store.addGold(pendingChestGold);
-            pendingChestGold = -1;
+    /** Advance only the persisted terminal result addressed by this button, never a stale click. */
+    private void advanceAfterBattle(String id) {
+        GStore.BattleResult result = store.currentBattleResult();
+        if (result != null && !id.equals(result.id)) return;
+        String newMapRaw = null;
+        if (result != null && (result.win || result.mimic)) {
+            GameData.RouteMap map = loadOrMakeMap();
+            if (map != null && result.row + 1 >= map.rows()) {
+                newMapRaw = mapToRaw(data.makeMapConfigured(rnd));
+            }
         }
-        clearFightNode();        // 玩家确认过了，这一格才算真正走完
-        store.clearBattleNode();
-        advanceStep();
+        if (!store.completeBattle(id, newMapRaw)) {
+            toast("暂时无法保存路线，未重复结算。请重试。");
+            return;
+        }
+        clearFightNode();
         endBattle();
+        // A normal defeat has reset the run. Wins and soft defeats preserve it.
+        if (result != null && (result.win || result.mimic)) {
+            int eff = Math.min(store.floorIndex(), GBattle.LEVEL_BONUS_CAP);
+            if (eff >= 2) {
+                String extra = (eff == 2 || eff == 5) ? "，能量上限 +1" : "";
+                toast("⚡ 你变强了：伤害 +" + ((eff - 1) * 8) + "%" + extra);
+            }
+        }
     }
 
     /**

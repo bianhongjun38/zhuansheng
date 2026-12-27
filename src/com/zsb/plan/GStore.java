@@ -17,6 +17,12 @@ public class GStore {
 
     private static final String SP = "zsb_game";
     private final SharedPreferences sp;
+    // All active battle identity, result and route transitions are one-save transactions.
+    private static final Object BATTLE_LOCK = new Object();
+    private static final String K_BATTLE_ID = "battleId";
+    private static final String K_BATTLE_ENEMY = "battleEnemy";
+    private static final String K_BATTLE_RESULT = "battleResult";
+    private static final String K_BATTLE_COMPLETED = "lastCompletedBattleId";
 
     public GStore(Context c) {
         sp = c.getSharedPreferences(SP, Context.MODE_PRIVATE);
@@ -257,12 +263,193 @@ public class GStore {
      * 把这个节点写进 SharedPreferences，重进时就能把位置退回去重新打。
      */
     public String battleNode() { return sp.getString("battleNode", ""); }
+    public String battleId() { return sp.getString(K_BATTLE_ID, ""); }
+    public String battleEnemyId() { return sp.getString(K_BATTLE_ENEMY, ""); }
+    public boolean hasBattleResult() { return !sp.getString(K_BATTLE_RESULT, "").isEmpty(); }
 
-    public void setBattleNode(int row, int col) {
-        sp.edit().putString("battleNode", row + "," + col).apply();
+    /** Stable identity is created before the battle view exists. A legacy marker can be resumed. */
+    public boolean beginBattle(int row, int col, String enemyId, int chestGold) {
+        if (row < 0 || col < 0 || enemyId == null || enemyId.isEmpty()
+                || ("mimic".equals(enemyId) != (chestGold >= 0))) return false;
+        synchronized (BATTLE_LOCK) {
+            String node = row + "," + col;
+            String previousNode = battleNode();
+            String previousId = battleId();
+            String previousEnemy = battleEnemyId();
+            if (hasBattleResult() || (!previousNode.isEmpty() && !previousNode.equals(node))
+                    || (previousNode.isEmpty() && !previousId.isEmpty())) {
+                return false;
+            }
+            if (!previousEnemy.isEmpty() && !previousEnemy.equals(enemyId)) return false;
+            // A repeat begin may flush an interrupted disk commit, never change the chest value.
+            if (!previousId.isEmpty() && pendingChestGold() != chestGold) return false;
+            String id = previousId.isEmpty() ? java.util.UUID.randomUUID().toString() : previousId;
+            String visited = visitedRaw();
+            if (!isVisited(row, col)) visited = visited.isEmpty() ? node : visited + ";" + node;
+            SharedPreferences.Editor edit = sp.edit()
+                    .putString("battleNode", node).putString(K_BATTLE_ID, id)
+                    .putString(K_BATTLE_ENEMY, enemyId)
+                    .putString("visited", visited).putInt("curRow", row).putInt("curCol", col);
+            if (chestGold >= 0) edit.putInt("pendingChestGold", chestGold);
+            else edit.remove("pendingChestGold");
+            return edit.commit();
+        }
     }
 
-    public void clearBattleNode() { sp.edit().putString("battleNode", "").apply(); }
+    /** Compatibility with older callers/tests. The actual view uses beginBattle with enemy id. */
+    public void setBattleNode(int row, int col) {
+        synchronized (BATTLE_LOCK) {
+            if (!hasBattleResult()) {
+                sp.edit().putString("battleNode", row + "," + col)
+                        .remove(K_BATTLE_ID).remove(K_BATTLE_ENEMY).apply();
+            }
+        }
+    }
+
+    private SharedPreferences.Editor clearActiveBattle(SharedPreferences.Editor edit) {
+        return edit.putString("battleNode", "").remove(K_BATTLE_ID).remove(K_BATTLE_ENEMY)
+                .remove(K_BATTLE_RESULT).remove("pendingChestGold");
+    }
+
+    public void clearBattleNode() {
+        synchronized (BATTLE_LOCK) { clearActiveBattle(sp.edit()).apply(); }
+    }
+
+    // Result exists until the player acknowledges it. Gold, elite drop, metrics and result
+    // are persisted together, not on successive Continue clicks. The result can be replayed
+    // as a summary after process death without creating another battle or issuing rewards.
+    public static final class BattleResult {
+        public final String id, enemyId, specialId, itemId;
+        public final boolean win, mimic;
+        public final int row, col, gold, chestGold, playerMaxHp, playerHp;
+        private BattleResult(String id, String enemyId, String specialId, String itemId,
+                             boolean win, boolean mimic, int row, int col, int gold,
+                             int chestGold, int playerMaxHp, int playerHp) {
+            this.id = id; this.enemyId = enemyId; this.specialId = specialId; this.itemId = itemId;
+            this.win = win; this.mimic = mimic; this.row = row; this.col = col;
+            this.gold = gold; this.chestGold = chestGold;
+            this.playerMaxHp = playerMaxHp; this.playerHp = playerHp;
+        }
+    }
+
+    public BattleResult currentBattleResult() {
+        synchronized (BATTLE_LOCK) {
+            try {
+                String raw = sp.getString(K_BATTLE_RESULT, "");
+                if (raw.isEmpty()) return null;
+                JSONObject o = new JSONObject(raw);
+                String id = o.getString("id");
+                int row = o.getInt("row"), col = o.getInt("col");
+                if (o.optInt("v") != 1 || id.isEmpty() || !id.equals(battleId())
+                        || row < 0 || col < 0 || !battleNode().equals(row + "," + col)) return null;
+                String enemyId = o.getString("enemy");
+                int gold = o.getInt("gold"), chestGold = o.getInt("chestGold");
+                int maxHp = o.getInt("maxHp"), hp = o.getInt("hp");
+                boolean win = o.getBoolean("win"), mimic = o.getBoolean("mimic");
+                if (!enemyId.equals(battleEnemyId()) || mimic != "mimic".equals(enemyId)
+                        || gold < 0 || chestGold < 0 || chestGold > gold
+                        || (!win && gold != 0) || maxHp < 1 || hp < 0 || hp > maxHp) return null;
+                return new BattleResult(id, enemyId, o.optString("special"),
+                        o.optString("item"), win, mimic, row, col, gold, chestGold, maxHp, hp);
+            } catch (Exception e) { return null; }
+        }
+    }
+
+    /** Accept terminal settlement only for the active durable id; repeated calls return its result.
+     * rewardGold is the battle/elite award; a mimic's saved chest award is added here once.
+     */
+    public BattleResult settleBattle(Battle b, int rewardGold, String specialId, String itemId,
+                                     boolean mimic, int resultPlayerMaxHp, int resultPlayerHp) {
+        synchronized (BATTLE_LOCK) {
+            if (b == null || b.rev == null || b.rev.isEmpty() || !b.rev.equals(battleId())) return null;
+            BattleResult prior = currentBattleResult();
+            if (prior != null) {
+                // A retry may follow a failed disk commit. Flush the same state; never grant again.
+                return sp.edit().putString(K_BATTLE_RESULT,
+                        sp.getString(K_BATTLE_RESULT, "")).commit() ? prior : null;
+            }
+            if (hasBattleResult() || mimic != "mimic".equals(battleEnemyId())) return null;
+            try {
+                String[] node = battleNode().split(",", -1);
+                if (node.length != 2) return null;
+                int row = Integer.parseInt(node[0]), col = Integer.parseInt(node[1]);
+                if (row < 0 || col < 0 || curRow() != row || curCol() != col) return null;
+                int chestGold = b.win && mimic ? Math.max(0, pendingChestGold()) : 0;
+                int reward = b.win ? (int) Math.min(Integer.MAX_VALUE,
+                        (long) Math.max(0, rewardGold) + chestGold) : 0;
+                int maxHp = Math.max(1, resultPlayerMaxHp);
+                int hp = Math.max(0, Math.min(maxHp, resultPlayerHp));
+                String special = b.win && specialId != null && !specialId.isEmpty() && !hasSpecial(specialId)
+                        ? specialId : "";
+                String item = b.win && itemId != null && !itemId.isEmpty() && !hasItem(itemId)
+                        ? itemId : "";
+                if (!special.isEmpty() && !item.isEmpty()) return null;
+                JSONObject o = new JSONObject();
+                o.put("v", 1); o.put("id", b.rev); o.put("enemy", battleEnemyId());
+                o.put("win", b.win); o.put("mimic", mimic); o.put("row", row); o.put("col", col);
+                o.put("gold", reward); o.put("chestGold", chestGold);
+                o.put("special", special); o.put("item", item); o.put("maxHp", maxHp); o.put("hp", hp);
+
+                // Prepare both metric JSON values before creating the Editor (no partial writes).
+                b.gold = reward;
+                String[] ledger = battleLedger(b);
+                if (ledger == null) return null;
+                SharedPreferences.Editor edit = sp.edit().putString(K_BATTLE_RESULT, o.toString())
+                        .putInt("gold", (int) Math.min(Integer.MAX_VALUE, (long) gold() + reward))
+                        .putInt("curMaxHp", maxHp).putInt("curHp", hp)
+                        .putString(K_PENDING, ledger[0]).putString(K_DAILY, ledger[1]);
+                if (!special.isEmpty()) {
+                    JSONArray a = specials(); a.put(special); edit.putString("specials", a.toString());
+                }
+                if (!item.isEmpty()) {
+                    JSONArray a = items(); a.put(item); edit.putString("items", a.toString());
+                }
+                if (!edit.commit()) return null;
+                return currentBattleResult();
+            } catch (Exception e) { return null; }
+        }
+    }
+
+    /**
+     * Acknowledge the saved result and advance exactly one node, or reset a normal defeat.
+     * At the last node the caller provides a freshly generated replacement map. One Editor
+     * changes route and clears the result, so a restart cannot land between those steps.
+     */
+    public boolean completeBattle(String id, String nextMapRaw) {
+        if (id == null || id.isEmpty()) return false;
+        synchronized (BATTLE_LOCK) {
+            BattleResult result = currentBattleResult();
+            if (result == null) {
+                // Idempotent retry after a successful (or disk-failed) acknowledgement.
+                return battleId().isEmpty() && battleNode().isEmpty() && !hasBattleResult()
+                        && id.equals(sp.getString(K_BATTLE_COMPLETED, ""))
+                        && sp.edit().putString(K_BATTLE_COMPLETED, id).commit();
+            }
+            if (!id.equals(result.id)) return false;
+            if (!result.win && !result.mimic) {
+                return resetRunEditor(sp.edit()).putString(K_BATTLE_COMPLETED, id).commit();
+            }
+            String raw = mapRaw();
+            if (raw.isEmpty() || curRow() != result.row || curCol() != result.col) return false;
+            int rows = raw.split("\\|", -1).length;
+            if (result.row >= rows) return false;
+            int nextRow = result.row + 1, nextLayer = layer();
+            boolean newMap = nextRow >= rows;
+            if (newMap && (nextMapRaw == null || nextMapRaw.isEmpty())) return false;
+            SharedPreferences.Editor edit = sp.edit();
+            if (newMap) {
+                rows = nextMapRaw.split("\\|", -1).length;
+                nextLayer++;
+                nextRow = 0;
+                edit.putString("map", nextMapRaw).putInt("layer", nextLayer)
+                        .putString("visited", "0,0");
+            }
+            int nextFloor = nextLayer * rows + nextRow;
+            edit.putInt("curRow", nextRow).putInt("curCol", -1)
+                    .putInt("bestFloor", Math.max(bestFloor(), nextFloor));
+            return clearActiveBattle(edit).putString(K_BATTLE_COMPLETED, id).commit();
+        }
+    }
 
     /**
      * 篝火 / 商店买的治疗量。
@@ -350,13 +537,22 @@ public class GStore {
      * 补传时一直用同一个，所以「传成功了但没收到响应、用户又重进」不会算两场）。
      */
     public void addBattle(Battle b) {
-        if (b == null || b.rev == null || b.rev.isEmpty()) return;
+        synchronized (BATTLE_LOCK) {
+            String[] ledger = battleLedger(b);
+            if (ledger != null) sp.edit().putString(K_PENDING, ledger[0])
+                    .putString(K_DAILY, ledger[1]).apply();
+        }
+    }
+
+    /** Compute pending and daily JSON together before any mutation. */
+    private String[] battleLedger(Battle b) {
+        if (b == null || b.rev == null || b.rev.isEmpty()) return null;
 
         // 1) 待上报队列
         JSONArray pend = arr(K_PENDING);
         for (int i = 0; i < pend.length(); i++) {
             JSONObject o = pend.optJSONObject(i);
-            if (o != null && b.rev.equals(o.optString("rev"))) return;   // 已经记过
+            if (o != null && b.rev.equals(o.optString("rev"))) return null;   // 已经记过
         }
         JSONArray next = new JSONArray();
         int from = Math.max(0, pend.length() - (PENDING_CAP - 1));
@@ -375,9 +571,8 @@ public class GStore {
             o.put("rev", b.rev);
             next.put(o);
         } catch (Exception e) {
-            return;
+            return null;
         }
-        sp.edit().putString(K_PENDING, next.toString()).apply();
 
         // 2) 当日聚合桶
         JSONObject daily = obj(K_DAILY);
@@ -401,9 +596,9 @@ public class GStore {
                 for (int i = 0; i < drop; i++) daily.remove(keys.get(i));
             }
         } catch (Exception e) {
-            return;
+            return null;
         }
-        sp.edit().putString(K_DAILY, daily.toString()).apply();
+        return new String[] { next.toString(), daily.toString() };
     }
 
     /** 还没传上去的战斗。 */
@@ -412,14 +607,16 @@ public class GStore {
     /** 标记已上传。按 rev 定位。 */
     public void markBattleSent(String rev) {
         if (rev == null || rev.isEmpty()) return;
-        JSONArray pend = arr(K_PENDING);
-        JSONArray next = new JSONArray();
-        for (int i = 0; i < pend.length(); i++) {
-            JSONObject o = pend.optJSONObject(i);
-            if (o == null) continue;
-            if (!rev.equals(o.optString("rev"))) next.put(o);
+        synchronized (BATTLE_LOCK) {
+            JSONArray pend = arr(K_PENDING);
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < pend.length(); i++) {
+                JSONObject o = pend.optJSONObject(i);
+                if (o == null) continue;
+                if (!rev.equals(o.optString("rev"))) next.put(o);
+            }
+            sp.edit().putString(K_PENDING, next.toString()).apply();
         }
-        sp.edit().putString(K_PENDING, next.toString()).apply();
     }
 
     /** 某一天的本地汇总（离线也能显示的「我的今日战绩」）。 */
@@ -430,29 +627,26 @@ public class GStore {
 
     // ── 重置 ─────────────────────────────────────────────
 
-    public void resetRun() {
-        sp.edit()
-          .putInt("gold", 0)
-          .putInt("layer", 0)
-          .putInt("node", 0)
-          .putString("route", "[]")
-          .putString("specials", "[]")
-          .putString("items", "[]")
-          .putString("battleNode", "")   // 重置这一局就不能留下"打到一半"的记录
-          .putString("visited", "")
-          // ── 修饰包 P3（词汇塔报告缺陷 6）──────────────────────
-          // 原来这里漏了 "map"：resetRun 后 loadOrMakeMap() 拿到的还是
-          // 旧地图，advanceStep() 把玩家放回旧图第 2 行岔路口 ——
-          // 战败界面的「从第 1 层重新开始」实际是沿用旧图跳过第 1 行。
-          // 清掉后 loadOrMakeMap() 返回 null，地图页回到「生成地图」起点，
-          // 与地图页「重新生成地图」按钮（resetRun + setMap("")）语义一致。
-          .putString("map", "")
-          .remove("curRow")
-          .remove("curCol")
-          .remove("curMaxHp")     // 新的一局，生命上限回到初始值
-          .remove("curHp")
-          .apply();
+    private SharedPreferences.Editor resetRunEditor(SharedPreferences.Editor edit) {
+        // Keep lifetime learning totals, best floor, and daily ledger; reset run assets only.
+        return clearActiveBattle(edit)
+                .putInt("gold", 0)
+                .putInt("layer", 0)
+                .putInt("node", 0)
+                .putString("route", "[]")
+                .putString("specials", "[]")
+                .putString("items", "[]")
+                .putString("visited", "")
+                .putString("map", "")
+                .remove("curRow").remove("curCol").remove("curMaxHp").remove("curHp")
+                .remove("campHeal").remove(K_BATTLE_COMPLETED);
     }
 
-    public void resetAll() { sp.edit().clear().apply(); }
+    public void resetRun() {
+        synchronized (BATTLE_LOCK) { resetRunEditor(sp.edit()).apply(); }
+    }
+
+    public void resetAll() {
+        synchronized (BATTLE_LOCK) { sp.edit().clear().apply(); }
+    }
 }
