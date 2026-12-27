@@ -426,20 +426,43 @@ jobs:
           "$adb" -s "$serial" shell settings put system screen_off_timeout 600000
           "$adb" -s "$serial" shell wm size 1080x1920
           "$adb" -s "$serial" shell wm density 420
-          # Fresh, offline Android guest: no existing accounts, sign-in, or service calls.
-          "$adb" -s "$serial" shell cmd connectivity airplane-mode enable
-          "$adb" -s "$serial" shell svc wifi disable
-          "$adb" -s "$serial" shell svc data disable
-          offline=0
-          for _ in $(seq 1 25); do
-            airplane="$("$adb" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')"
-            state="$("$adb" -s "$serial" shell dumpsys connectivity)"
-            if [ "$airplane" = 1 ] && grep -Eiq '^[[:space:]]*Active default network:[[:space:]]*(none|null)[[:space:]]*$' <<< "$state"; then
-              offline=1; break
-            fi
-            sleep 2
-          done
-          test "$offline" -eq 1 || { echo "::error::Offline guest condition unverified; app will not be launched"; exit 2; }
+          # Keep the actual synthetic guest offline. The prior gate waited
+          # only for airplane and absent default route while the script also
+          # checked Wifi and mobile-data settings. Verify all four together,
+          # reassert only disabling controls if necessary, and require two
+          # consecutive observed checks. No app is launched on uncertainty.
+          ensure_guest_offline() {
+            local stable=0 airplane wifi mobile state default_absent attempt deadline
+            deadline=$((SECONDS + 100))
+            for attempt in $(seq 1 25); do
+              if (( SECONDS >= deadline )); then return 1; fi
+              if [ "$stable" -eq 0 ]; then
+                timeout 12s "$adb" -s "$serial" shell svc wifi disable || true
+                timeout 12s "$adb" -s "$serial" shell svc data disable || true
+                timeout 12s "$adb" -s "$serial" shell cmd connectivity airplane-mode enable || true
+              fi
+              airplane="$(timeout 8s "$adb" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r\n')" || airplane=unknown
+              wifi="$(timeout 8s "$adb" -s "$serial" shell settings get global wifi_on | tr -d '\r\n')" || wifi=unknown
+              mobile="$(timeout 8s "$adb" -s "$serial" shell settings get global mobile_data | tr -d '\r\n')" || mobile=unknown
+              state="$(timeout 10s "$adb" -s "$serial" shell dumpsys connectivity)" || state=""
+              default_absent=0
+              if grep -Eiq '^[[:space:]]*Active default network:[[:space:]]*(none|null)[[:space:]]*$' <<< "$state"; then default_absent=1; fi
+              # Print only the expected state tokens, not connectivity details.
+              [[ "$airplane" =~ ^(0|1|null)$ ]] || airplane=unknown
+              [[ "$wifi" =~ ^(0|1|2|3|null)$ ]] || wifi=unknown
+              [[ "$mobile" =~ ^(0|1|null)$ ]] || mobile=unknown
+              printf 'Offline gate check %s: airplane=%s wifi=%s mobile=%s default_absent=%s\n' "$attempt" "$airplane" "$wifi" "$mobile" "$default_absent"
+              if [ "$airplane" = 1 ] && { [ "$wifi" = 0 ] || [ "$wifi" = null ]; } && { [ "$mobile" = 0 ] || [ "$mobile" = null ]; } && [ "$default_absent" = 1 ]; then
+                stable=$((stable + 1))
+                if [ "$stable" -ge 2 ]; then return 0; fi
+              else
+                stable=0
+              fi
+              sleep 2
+            done
+            return 1
+          }
+          ensure_guest_offline || { echo "::error::Offline guest condition unverified before install; app will not be launched"; exit 2; }
           phase=install
           if "$adb" -s "$serial" shell pm path com.zsb.plan.preview | grep -q '^package:'; then
             echo "::error::Preview unexpectedly preinstalled in fresh guest"; exit 2
@@ -447,7 +470,9 @@ jobs:
           timeout 180s "$adb" -s "$serial" install "$VERIFIED_APK"
           package_path="$("$adb" -s "$serial" shell pm path com.zsb.plan.preview)"
           [[ "$package_path" == package:* ]]
-          echo "Verified freshly installed preview package in offline Android 34."
+          phase=offline-post-install
+          ensure_guest_offline || { echo "::error::Offline guest condition unverified after install; app will not be launched"; exit 2; }
+          echo "Verified freshly installed preview package and all four stable offline guest gates."
 
           # Each lane drives only a fresh preview. Exit 0 pass, 1 assertion,
           # 2 infrastructure, 3 explicitly partial evidence. Preserve other lane.
@@ -565,6 +590,21 @@ jobs:
               actual = videos[name]; observed_videos.add(name)
               assert all(video.get(k) == actual[k] for k in ("sha256", "bytes", "width", "height"))
               assert math.isfinite(float(video["duration_seconds"])) and abs(float(video["duration_seconds"]) - actual["duration_seconds"]) <= 0.25
+              # Original isolated guest captured bytes are identified even
+              # when a single silent portrait stream needed normalization.
+              # A pass can never rely on a clip without this provenance.
+              source = burst["source_video"]
+              assert re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) and 512 <= source["bytes"] <= 8 * 1024 * 1024
+              assert type(source["normalized"]) is bool
+              probe = source["original_probe"]
+              assert probe["status"] == "parsed" and len([row for row in probe["streams"] if row["type"] == "video"]) == 1
+              reasons = source["normalization_reason"]; norm = source["normalization"]
+              assert isinstance(reasons, list) and len(reasons) == len(set(reasons)) and set(reasons).issubset({
+                  "remove_auxiliary_streams", "encode_h264", "fit_portrait", "apply_orientation", "bound_duration", "mp4_container"})
+              if source["normalized"]:
+                  assert reasons and norm["status"] in ("remuxed", "transcoded") and norm["exit"] == 0 and norm["source_timing"] == "passthrough"
+              else:
+                  assert not reasons and norm["status"] == "not_needed" and source["sha256"] == actual["sha256"] and source["bytes"] == actual["bytes"]
               max_ms = round(actual["duration_seconds"] * 1000) + 100
               distinct = set()
               for f in frames:

@@ -44,10 +44,16 @@ ATTACK_NAMES = {"穿锋":"pierce", "断刃":"cleave", "立盾":"brace", "凝神"
 class Partial(Exception):
     pass
 
+class OfflineViolation(ui.Infrastructure):
+    pass
+
 class Smoke(ui.Smoke):
     def __init__(self, serial, out, lane):
         super().__init__(serial, out)
         self.lane = lane
+        self.guest_qualified = False
+        self.app_started = False
+        self.motion_attempts = {}
         self.image_cap = 28 if lane == "native" else MAX_IMAGES
         self.result.update(lane=lane, coverage="Fresh hosted Android emulator, exact isolated preview APK; actual native touch interaction only.", unverified=[], limitations=[])
         self.failures = []
@@ -86,21 +92,147 @@ class Smoke(ui.Smoke):
         else:
             raise ui.Infrastructure("Native evidence screenshot unavailable")
 
+    @staticmethod
+    def probe_error(stderr):
+        text=stderr.decode("utf-8",errors="replace").lower()
+        for token,category in (("moov atom not found","missing_moov"),
+                               ("invalid data","invalid_container"),
+                               ("codec parameters","missing_codec_parameters"),
+                               ("no such file","file_missing"),("permission denied","permission"),
+                               ("unknown encoder","encoder_unavailable"),
+                               ("height not divisible","encoder_dimension"),
+                               ("error initializing","encoder_init"),("end of file","unexpected_eof")):
+            if token in text:return category
+        return "other" if text.strip() else "empty_stderr"
+
+    @staticmethod
+    def finite_number(value):
+        try:
+            n=float(value)
+            return n if 0<=n<10000000 else None
+        except (TypeError,ValueError,OverflowError):
+            return None
+
+    def probe_recording(self,path,diag,which):
+        try:
+            p=subprocess.run(["ffprobe","-v","error","-show_streams","-show_format",
+                              "-of","json",str(path)],capture_output=True,timeout=20,check=False)
+        except subprocess.TimeoutExpired:
+            diag[which]={"status":"timeout"};return None
+        except OSError as error:
+            diag[which]={"status":"launch_error","errno":error.errno};return None
+        if p.returncode!=0:
+            diag[which]={"status":"probe_error","exit":p.returncode,
+                         "category":self.probe_error(p.stderr)};return None
+        try:
+            info=json.loads(p.stdout)
+            fmt=info.get("format",{})
+            streams=[]
+            for s in info.get("streams",[]):
+                stype=s.get("codec_type","unknown")
+                if stype not in ("video","audio","data","subtitle","attachment","unknown"):
+                    stype="unknown"
+                codec=str(s.get("codec_name","unknown"))
+                if not re.fullmatch(r"[a-zA-Z0-9_]{1,32}",codec):codec="unknown"
+                row={"type":stype,"codec":codec}
+                for k in ("width","height"):
+                    if isinstance(s.get(k),int) and 0<s[k]<=16384:row[k]=s[k]
+                for side in s.get("side_data_list",[]):
+                    rot=side.get("rotation")
+                    if isinstance(rot,(int,float)) and -360<=rot<=360:row["rotation"]=rot
+                duration=self.finite_number(s.get("duration"))
+                if duration is not None:row["duration_seconds"]=duration
+                streams.append(row)
+            duration=self.finite_number(fmt.get("duration"))
+            if duration is None:
+                durations=[s.get("duration_seconds") for s in streams if s["type"]=="video"
+                           and s.get("duration_seconds") is not None]
+                if durations:duration=max(durations)
+            format_name=str(fmt.get("format_name","unknown"))
+            if not re.fullmatch(r"[a-zA-Z0-9_,]{1,80}",format_name):format_name="unknown"
+            meta={"status":"parsed","format":format_name,"streams":streams,"duration_seconds":duration}
+            diag[which]=meta
+            return meta
+        except (ValueError,TypeError,AttributeError):
+            diag[which]={"status":"probe_json_invalid"};return None
+
+    @staticmethod
+    def standard_clip(meta):
+        if not meta:return False
+        streams=meta["streams"];d=meta["duration_seconds"]
+        return (("mp4" in meta["format"].split(",") or "mov" in meta["format"].split(","))
+                and len(streams)==1 and streams[0].get("type")=="video"
+                and streams[0].get("codec")=="h264" and streams[0].get("width")==720
+                and streams[0].get("height")==1280 and streams[0].get("rotation",0)%360==0
+                and d is not None and 0<d<=10)
+
+    @staticmethod
+    def normalization_reasons(meta):
+        if not meta:return ["probe_unavailable"]
+        streams=meta["streams"]
+        videos=[s for s in streams if s.get("type")=="video"]
+        if len(videos)!=1:return ["no_unambiguous_video"]
+        v=videos[0];reasons=[]
+        if len(streams)!=1:reasons.append("remove_auxiliary_streams")
+        if v.get("codec")!="h264":reasons.append("encode_h264")
+        if (v.get("width"),v.get("height"))!=(720,1280):reasons.append("fit_portrait")
+        if v.get("rotation",0)%360:reasons.append("apply_orientation")
+        d=meta.get("duration_seconds")
+        if d is None or not 0<d<=10:reasons.append("bound_duration")
+        if not {"mp4","mov"}.intersection(meta["format"].split(",")):reasons.append("mp4_container")
+        return reasons
+    def normalize_recording(self,source,target,meta,diag):
+        videos=[s for s in meta["streams"] if s.get("type")=="video"] if meta else []
+        if len(videos)!=1:
+            diag["normalize"]={"status":"not_attempted","reason":"no_unambiguous_video"}
+            return False
+        v=videos[0]
+        passthrough=(v.get("codec")=="h264" and v.get("width")==720 and v.get("height")==1280
+                     and v.get("rotation",0)%360==0)
+        args=["ffmpeg","-nostdin","-v","error","-i",str(source),"-map","0:v:0",
+              "-an","-sn","-dn","-map_metadata","-1"]
+        if passthrough:
+            args+=["-c:v","copy"]
+        else:
+            # Decode genuine captured video, never regenerate or interpolate
+            # visual content. Preserve frame timing; letterbox only if the
+            # actual encoder geometry differs from the requested portrait.
+            args+=["-vf","scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                   "-c:v","libx264","-preset","veryfast","-crf","22","-pix_fmt","yuv420p",
+                   "-fps_mode","passthrough","-threads","2"]
+        if meta.get("duration_seconds") is None or meta["duration_seconds"]>10:
+            args+=["-t","9.5"]
+        args+=["-movflags","+faststart",str(target)]
+        try:
+            p=subprocess.run(args,capture_output=True,timeout=70,check=False)
+        except subprocess.TimeoutExpired:
+            diag["normalize"]={"status":"timeout"};return False
+        except OSError as error:
+            diag["normalize"]={"status":"launch_error","errno":error.errno};return False
+        diag["normalize"]={"status":"remuxed" if passthrough else "transcoded",
+                          "exit":p.returncode,"source_timing":"passthrough",
+                          "stderr_category":self.probe_error(p.stderr)}
+        return p.returncode==0 and target.is_file() and 0<target.stat().st_size<=8*1024*1024
+
+
     def record_motion(self,event,action):
         # Record the isolated guest BEFORE real touch input. The guest command
         # writes a short silent AVC clip and exits by its own time limit.
         # Original video remains unchanged; ffmpeg only decodes evidence frames.
         check(event in ("play","draw","reshuffle"),"Unknown motion recording event")
+        self.motion_attempts[event]=self.motion_attempts.get(event,0)+1
         check(self.foreground(),"Motion recording app foreground missing")
         self.offline()
-        guest="/data/local/tmp/zsb-motion-"+event+".mp4"
+        guest="/data/local/tmp/zsb-motion-"+event+"-"+str(time.monotonic_ns())+".mp4"
+        diag={"event":event}
+        self.result.setdefault("video_diagnostics",[]).append(diag)
         proc=None
         begin=time.monotonic()
         setup_error=None
         try:
-            proc=subprocess.Popen(["adb","-s",self.serial,"shell","screenrecord",
+            proc=subprocess.Popen(["adb","-s",self.serial,"shell","screenrecord","--verbose",
                                    "--time-limit","7","--size","720x1280","--bit-rate","2500000",guest],
-                                  stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             # A visible preroll allows the device compositor and encoder to
             # start before the action, unlike delayed sequential screencaps.
             time.sleep(1.15)
@@ -117,7 +249,12 @@ class Smoke(ui.Smoke):
         returned=time.monotonic()
         if proc is not None:
             try:
-                rc=proc.wait(timeout=12)
+                out,err=proc.communicate(timeout=12)
+                rc=proc.returncode
+                text=(out+err).decode("utf-8",errors="replace").lower()
+                diag["screenrecord"]={"exit":rc,"reported_encoder":"encoder" in text,
+                                      "reported_frames":"frame" in text,"reported_error":"error" in text,
+                                      "stderr_category":self.probe_error(err)}
                 if rc != 0 and setup_error is None:
                     setup_error="Android screenrecord returned "+str(rc)
             except subprocess.TimeoutExpired:
@@ -135,36 +272,64 @@ class Smoke(ui.Smoke):
                 self.result["unverified"].append({"test":"animation "+event,"reason":"App left foreground during motion recording"})
                 return
             self.offline()
-            binary=self.adb("exec-out","cat",guest,timeout=25,binary=True)
-            if len(binary)<512 or len(binary)>8*1024*1024 or b"ftyp" not in binary[:32]:
-                self.result["unverified"].append({"test":"animation "+event,"reason":"Guest recording missing or outside video size limit"})
+            size=None;previous=None
+            try:
+                for _ in range(4):
+                    raw_size=self.adb("shell","stat","-c","%s",guest,timeout=8)
+                    if not raw_size.isdigit():break
+                    current=int(raw_size)
+                    if current==previous:
+                        size=current;break
+                    previous=current
+                    time.sleep(.35)
+            except ui.Infrastructure:
+                pass
+            diag["guest_stable_bytes"]=size
+            if size is None or not 512<=size<=8*1024*1024:
+                self.result["unverified"].append({"test":"animation "+event,"reason":"Guest recording file length not stable or outside limit"})
                 return
+            binary=self.adb("exec-out","cat",guest,timeout=25,binary=True)
+            if len(binary)!=size:
+                binary=self.adb("exec-out","cat",guest,timeout=25,binary=True)
+            diag["guest_pulled_bytes"]=len(binary)
+            diag["container_markers"]={"ftyp":b"ftyp" in binary[:32],"moov":b"moov" in binary,"mdat":b"mdat" in binary}
+            if len(binary)!=size or b"ftyp" not in binary[:32]:
+                self.result["unverified"].append({"test":"animation "+event,"reason":"Guest recording pull length or container signature mismatch"})
+                return
+            source_sha=hashlib.sha256(binary).hexdigest()
             with tempfile.TemporaryDirectory(prefix="zsb-motion-") as folder:
-                clip=Path(folder)/("motion-"+event+".mp4")
-                clip.write_bytes(binary)
-                try:
-                    probe=subprocess.run(["ffprobe","-v","error","-show_streams","-show_format",
-                                          "-of","json",str(clip)],capture_output=True,timeout=20,check=False)
-                    if probe.returncode!=0:raise ValueError("ffprobe rejected recording")
-                    info=json.loads(probe.stdout)
-                    streams=info.get("streams",[])
-                    video=[s for s in streams if s.get("codec_type")=="video"]
-                    duration=float(info["format"]["duration"])
-                    if (len(video)!=1 or len(streams)!=1 or video[0].get("codec_name")!="h264"
-                            or not 0<duration<=10 or video[0].get("width")!=720
-                            or video[0].get("height")!=1280):
-                        raise ValueError("unexpected recording stream")
-                except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired):
-                    self.result["unverified"].append({"test":"animation "+event,"reason":"Raw guest video format could not be verified"})
+                source=Path(folder)/"guest-original.mp4";source.write_bytes(binary)
+                clip=source
+                meta=self.probe_recording(source,diag,"guest_probe")
+                if not self.standard_clip(meta):
+                    normalized=Path(folder)/"normalized.mp4"
+                    if not self.normalize_recording(source,normalized,meta,diag):
+                        self.result["unverified"].append({"test":"animation "+event,"reason":"Guest video format not recoverable; see sanitized video diagnostics"})
+                        return
+                    clip=normalized
+                    verified=self.probe_recording(clip,diag,"normalized_probe")
+                else:
+                    verified=meta
+                if not self.standard_clip(verified):
+                    self.result["unverified"].append({"test":"animation "+event,"reason":"Actual clip strict silent portrait format verification failed"})
                     return
+                published=clip.read_bytes()
+                if not 512<=len(published)<=8*1024*1024:
+                    self.result["unverified"].append({"test":"animation "+event,"reason":"Verified video outside delivery size limit"})
+                    return
+                duration=verified["duration_seconds"]
                 dispatch_ms=round((dispatch-begin)*1000);return_ms=round((returned-begin)*1000)
                 filename="motion-"+event+".mp4"
-                item={"event":event,"video":{"file":filename,"sha256":hashlib.sha256(binary).hexdigest(),
-                      "bytes":len(binary),"duration_seconds":duration,"width":720,"height":1280},
+                item={"event":event,"video":{"file":filename,"sha256":hashlib.sha256(published).hexdigest(),
+                      "bytes":len(published),"duration_seconds":duration,"width":720,"height":1280},
+                      "source_video":{"sha256":source_sha,"bytes":len(binary),
+                                      "normalized":clip!=source,"original_probe":meta,
+                                      "normalization":diag.get("normalize",{"status":"not_needed"}),
+                                      "normalization_reason":self.normalization_reasons(meta)},
                       "input_dispatch_host_ms":dispatch_ms,"input_return_host_ms":return_ms,
                       "timing_note":"Frame timestamps are video seek times; after_input_ms is approximate relative to the host recording request and input dispatch, not a device-clock synchronization.",
                       "frames":[]}
-                (self.out/filename).write_bytes(binary)
+                (self.out/filename).write_bytes(published)
                 self.result.setdefault("motion_evidence",[]).append(item)
                 # Decode genuine source frames near the action/settlement,
                 # compare only the game region (not time/nav bars), and save
@@ -215,12 +380,64 @@ class Smoke(ui.Smoke):
             except ui.Infrastructure:pass
 
 
-    def offline(self):
-        mode = self.adb("shell", "settings", "get", "global", "airplane_mode_on")
-        wifi = self.adb("shell", "settings", "get", "global", "wifi_on")
-        mobile = self.adb("shell", "settings", "get", "global", "mobile_data")
-        if mode != "1" or wifi not in ("0", "null") or mobile not in ("0", "null"):
-            raise ui.Infrastructure("Isolated guest offline gate not met")
+    def offline_observation(self,stage):
+        # Never publish raw dumpsys connectivity: only bounded known values
+        # in the isolated hosted guest. Require a real absent default route in
+        # addition to airplane/radio settings.
+        def token(name,allowed):
+            raw=self.adb("shell","settings","get","global",name,timeout=10).strip()
+            return raw if raw in allowed else "unknown"
+        try:
+            mode=token("airplane_mode_on",("0","1","null"))
+            wifi=token("wifi_on",("0","1","2","null"))
+            mobile=token("mobile_data",("0","1","null"))
+            data=self.adb("shell","dumpsys","connectivity",timeout=12)
+            absent=re.search(r"(?im)^\s*Active default network:\s*(none|null)\s*$",data)
+            present=re.search(r"(?im)^\s*Active default network:",data)
+            default="absent" if absent else "present" if present else "unknown"
+        except ui.Infrastructure:
+            mode=wifi=mobile=default="unknown"
+        values=dict(stage=stage,airplane=mode,wifi=wifi,mobile=mobile,default_network=default)
+        ok=mode=="1" and wifi in ("0","null") and mobile in ("0","null") and default=="absent"
+        values["verified"]=ok
+        self.result.setdefault("offline_checks",[]).append(values)
+        if not ok:
+            print("OFFLINE_GATE",json.dumps(values,ensure_ascii=False),flush=True)
+        return ok
+
+    def offline(self,stage="during-test",reassert=False,stable=1):
+        # Only before the first launch may a verified fresh synthetic guest
+        # reassert DISABLING controls (never enable anything). After the first
+        # launch, an uncertainty is a hard isolation failure, not a reason to
+        # retry and retroactively claim the earlier actions were offline.
+        if reassert and (self.app_started or not self.guest_qualified):
+            raise OfflineViolation("Offline reassertion refused after guest app launch")
+        consecutive=0
+        deadline=time.monotonic()+55
+        attempts=8 if reassert else stable
+        for _ in range(attempts):
+            if time.monotonic()>deadline:break
+            if self.offline_observation(stage):
+                consecutive+=1
+                if consecutive>=stable:return
+                time.sleep(.85)
+                continue
+            consecutive=0
+            if not reassert:
+                raise OfflineViolation("Strict isolated guest offline condition lost: "+stage)
+            self.result["offline_reassertions"]=self.result.get("offline_reassertions",0)+1
+            for command in (("svc","wifi","disable"),("svc","data","disable"),
+                            ("cmd","connectivity","airplane-mode","enable")):
+                try:self.adb("shell",*command,timeout=10)
+                except ui.Infrastructure:pass
+            time.sleep(1.1)
+        raise OfflineViolation("Stable strict isolated guest offline gate unverified: "+stage)
+
+    def step(self,name,**values):
+        # A pass belongs only to a verified offline execution interval.
+        self.offline("after-step")
+        super().step(name,**values)
+
 
     def qualify(self):
         if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -229,7 +446,8 @@ class Smoke(ui.Smoke):
             raise ui.Infrastructure("Non-emulator refused")
         if self.adb("get-state") != "device" or self.adb("shell", "getprop", "ro.kernel.qemu") != "1":
             raise ui.Infrastructure("Hosted emulator not ready")
-        self.offline()
+        self.guest_qualified=True
+        self.offline("qualify-post-install",reassert=True,stable=2)
         sizes = re.findall(r"(\d+)x(\d+)", self.adb("shell", "wm", "size"))
         if not sizes:
             raise ui.Infrastructure("Android display geometry missing")
@@ -249,8 +467,10 @@ class Smoke(ui.Smoke):
         self.step("precise preview package on offline hosted emulator")
 
     def launch_home(self, restart=False):
+        self.offline("before-app-launch",reassert=not self.app_started,stable=2)
         if restart:
             self.adb("shell", "am", "force-stop", PACKAGE)
+        self.app_started=True
         self.adb("shell", "am", "start", "-W", "-n", COMPONENT, timeout=90)
         return self.wait(lambda r: self.exact(r, "今日") is not None
                          and self.exact(r, "词汇塔") is not None, "native learning home")
@@ -436,11 +656,13 @@ class Smoke(ui.Smoke):
                     if name in self.result["screenshots"]:self.result["screenshots"].remove(name)
             (self.out/("motion-"+event+".mp4")).unlink(missing_ok=True)
         self.result["motion_evidence"]=keep
+        self.motion_attempts[event]=max(0,self.motion_attempts.get(event,0)-1)
         self.result["steps"]=[s for s in self.result["steps"] if not (s.get("event")==event and s.get("test","").startswith("raw hosted motion"))]
         self.result["unverified"]=[r for r in self.result["unverified"] if r.get("test")!="animation "+event]
     def end_deck_turn(self, root):
         before=self.deck_state(root)
-        record=before["draw"]<5 and not any(x["event"]=="reshuffle" for x in self.result.get("motion_evidence",[]))
+        record=(before["draw"]<5 and self.motion_attempts.get("reshuffle",0)<2
+                and not any(x["event"]=="reshuffle" for x in self.result.get("motion_evidence",[])))
         check(self.foreground(),"End-turn foreground missing")
         n=self.enabled(root,"结束回合")
         check(n is not None,"End-turn control absent")
@@ -649,7 +871,7 @@ class Smoke(ui.Smoke):
         self.step("physical instance retained through reshuffle", card_id=played)
 
         root=self.finish_deck_battle(root)
-        self.offline()
+        self.offline("deck-lane-end",stable=2)
 
     def finish_deck_battle(self,root):
         for _ in range(14):
@@ -986,6 +1208,8 @@ class Smoke(ui.Smoke):
                     self.capture(slug)
                     self.step("offline symbolic derivative produces 3*x^2+2")
                 self.back_native()
+            except OfflineViolation:
+                raise
             except (ui.Infrastructure,ui.AssertionFailure) as e:
                 self.result["unverified"].append({"test":tool,"reason":str(e)})
                 if self.seq<self.image_cap-3:self.capture(slug+"-review")
@@ -1110,6 +1334,8 @@ class Smoke(ui.Smoke):
             check(len(found)>=2,"At least two actual catalog word cards not verified")
             self.capture("atlas-actual-words")
             self.step("offline full Atlas entered and actual indexed words rendered",count=7298,word_ids=found[:6],method=self.atlas_method)
+        except OfflineViolation:
+            raise
         except (ui.Infrastructure,ui.AssertionFailure) as e:
             self.result["unverified"].append({"test":"Atlas catalog visual recognition","reason":str(e)})
             # Last-resort screenshots are not a passing content proof. The
@@ -1158,13 +1384,15 @@ class Smoke(ui.Smoke):
             except ui.AssertionFailure as e:
                 self.failures.append({"test":name,"reason":str(e)})
                 if self.seq<self.image_cap-1:self.capture("native-case-unverified")
+            except OfflineViolation:
+                raise
             except ui.Infrastructure as e:
                 self.infra_failures.append({"test":name,"reason":str(e)})
                 if self.seq<self.image_cap-1:
                     try:self.capture("native-case-unverified")
                     except Exception:pass
         self.result["unverified"].extend(self.failures+self.infra_failures)
-        self.offline()
+        self.offline("native-lane-end",stable=2)
         if self.failures:
             raise ui.AssertionFailure("One or more native screen assertions failed")
         if self.infra_failures or self.result["unverified"]:
