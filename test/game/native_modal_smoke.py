@@ -363,23 +363,54 @@ class ModalSmoke(native.Smoke):
         self.tap_node(node,"custom page number prompt")
         root=self.modal_wait("跳转到页",["取消","前往"])
         self.inspect("book-page-jump",root,"跳转到页",["取消","前往"])
+        def actual_input(tree):
+            panel=self.marker(tree,"跳转到页")
+            return next((n for n in self.nodes(tree) if n.get("class","").endswith("EditText") and
+                         panel is not None and inside(ui.bounds(n),ui.bounds(panel))),None)
         def input_page(value):
-            tree=self.tree();panel=self.marker(tree,"跳转到页")
-            field=next((n for n in self.nodes(tree) if n.get("class","").endswith("EditText") and
-                        panel is not None and inside(ui.bounds(n),ui.bounds(panel))),None)
+            tree=self.modal_wait("跳转到页",["取消","前往"])
+            field=actual_input(tree)
             check(field is not None,"Actual page input missing")
-            self.tap_node(field,"page input")
+            # BookView requests focus and selects the current page with its
+            # dialog's soft keyboard initially hidden. Use natural key events
+            # on that focused field, not a redundant tap/Back that can close
+            # the modal when a hardware keyboard is used.
+            if field.get("focused")!="true":
+                self.tap_node(field,"focus actual page input")
+                tree=self.wait(lambda r:actual_input(r) is not None and
+                               actual_input(r).get("focused")=="true","page input focused")
+                field=actual_input(tree)
+            previous=field.get("text","")
             self.adb("shell","input","keyevent","123")
-            for _ in range(6):self.adb("shell","input","keyevent","67")
+            for _ in range(max(1,len(previous))):
+                self.adb("shell","input","keyevent","67")
             self.adb("shell","input","text",value)
-            self.hide_ime()
-            return self.modal_wait("跳转到页",["取消","前往"])
+            def entered(r):
+                current=actual_input(r)
+                return current is not None and current.get("text")==value
+            tree=self.wait(entered,"actual visible page field equals "+value)
+            panel=self.marker(tree,"跳转到页")
+            # The dialog uses ADJUST_RESIZE: if a real IME is present, the
+            # footer should remain exposed and can be tapped directly. No
+            # Back on stale input_method state. Only if a visible keyboard
+            # actually overlaps the footer, dismiss that keyboard and prove
+            # the same modal + exact input value remain.
+            keyboard=[n for n in tree.iter("node") if
+                      re.fullmatch(r"com\.(?:android|google\.android)\.inputmethod\.latin",n.get("package",""))
+                      and ui.area(n)>0]
+            go=self.modal_action(tree,panel,"前往")
+            if keyboard and (go is None or max(ui.bounds(go)[1],min(ui.bounds(n)[1] for n in keyboard))<
+                             min(ui.bounds(go)[3],max(ui.bounds(n)[3] for n in keyboard))):
+                self.touch("keyevent","4")
+                tree=self.wait(entered,"page field retained after actual keyboard dismissed")
+            root=self.modal_wait("跳转到页",["取消","前往"])
+            check(entered(root),"Page field changed before submit")
+            return root
         root=input_page("0")
         self.modal_close(root,"跳转到页","前往")
         root=self.wait(lambda r:self.marker(r,"跳转到页") is not None and
                        self.best(r,lambda v:"页码必须在" in v) is not None,"invalid page stays open with inline error")
-        # Error may set input focus but must not recreate stock system dialog.
-        self.hide_ime()
+        # The real error remains in the same modal; do not issue Back.
         root=self.modal_wait("跳转到页",["取消","前往"])
         self.inspect("book-invalid-page",root,"跳转到页",["取消","前往"])
         root=input_page("2")
@@ -406,38 +437,91 @@ class ModalSmoke(native.Smoke):
             self.result["limitations"].append("Preview updater guard is source-verified; ephemeral disabled feedback not captured as a separate UI assertion.")
         self.result["limitations"].append("Authenticated logout/relogin, skipped-version restore, actual production update/download/installer and OS share/file picker are not reached on an offline fresh preview. Static audit covers their app-owned modal code; OS-owned surfaces separate.")
 
+    def map_top(self):
+        # Return from a bottom-sheet launcher to the actual map summary.
+        # Find the visible real deck summary by bounded upward navigation;
+        # generic reveal only scrolls toward content below the viewport.
+        root=self.tree()
+        for _ in range(8):
+            if self.best(root,lambda v:re.search(r"构筑牌组\s+\d+\s*张",v) is not None and
+                         "查看所有词牌" in v) is not None:
+                return root
+            scroll=[n for n in self.nodes(root) if n.get("class","").endswith("ScrollView") and
+                    not n.get("class","").endswith("HorizontalScrollView") and
+                    n.get("scrollable")=="true"]
+            if not scroll:break
+            l,t,r,b=ui.bounds(max(scroll,key=ui.area))
+            x=l+max((r-l)//8,16)
+            self.touch("swipe",x,t+(b-t)//5,x,t+(b-t)*4//5,390)
+            root=self.tree()
+        raise ui.AssertionFailure("Actual route summary not visible after returning to top")
+
+    def route_snapshot(self,root):
+        def observed(predicate,name):
+            n=self.best(root,predicate)
+            check(n is not None,"Missing visible route "+name)
+            return next(v for v in ui.labels(n) if predicate(v))
+        deck=observed(lambda v:re.search(r"构筑牌组\s+\d+\s*张",v) is not None and
+                      "查看所有词牌" in v,"deck count")
+        progress=observed(lambda v:re.fullmatch(r"地图\s*\d+\s*·\s*路线\s*\d+\s*/\s*\d+",v) is not None,
+                          "map progress")
+        floor=observed(lambda v:re.fullmatch(r"第\s*\d+\s*层",v) is not None,"floor")
+        choices=sorted({v for n in self.nodes(root) for v in ui.labels(n)
+                        if re.fullmatch(r"第\s*\d+\s*层\s+.+，可前往",v) and n.get("clickable")=="true"})
+        check(bool(choices),"Actual reachable map node missing")
+        header=observed(lambda v:re.search(r"生命\s*\d+\s*/\s*\d+.*金币\s*\d+",v) is not None,"HP/gold")
+        return {"deck":deck,"progress":progress,"floor":floor,"choices":choices,"resources":header}
+
+    def reveal_battle(self):
+        return self.reveal(lambda v:(v.startswith("战斗，") and "进入" in v)
+                          or (v.endswith("可前往") and "战斗" in v),"actual reachable battle")
+
     def start_game(self,reset=False):
         root=self.launch_home(restart=True)
         self.nav("词汇塔")
         root=self.tree()
         if self.enabled(root,"结束回合") is not None:return root
-        if self.exact(root,"开始新路线") is None and reset:
+        intro=self.exact(root,"开始攀登") is not None or self.exact(root,"开始新路线") is not None
+        if not intro and reset:
             root,node=self.reveal(lambda v:v=="重新开始路线","synthetic restart route")
             self.tap_node(node,"restart synthetic route")
             root=self.modal_wait("重新开始路线？",["继续当前路线","重新开始"])
             self.modal_close(root,"重新开始路线？","重新开始")
-            root=self.wait(lambda r:self.exact(r,"开始新路线") is not None,"new isolated route after restart")
-        start=self.exact(root,"开始新路线")
-        if start is not None:
+            root=self.wait(lambda r:self.marker(r) is None and self.exact(r,"开始攀登") is not None,
+                           "actual fresh route intro after confirmed restart")
+            intro=True
+        if intro:
+            # At 390dp/1.3 the real start CTA is below the intro fold.
+            root,start=self.reveal(lambda v:v=="开始新路线","actual start route CTA")
             self.tap_node(start,"start isolated route")
-        root,node=self.reveal(lambda v:v=="战斗" or (v.startswith("战斗，") and "进入" in v)
-                              or (v.endswith("可前往") and "战斗" in v),"reachable first deck battle")
+        root,node=self.reveal_battle()
         self.tap_node(node,"enter actual battle")
-        return self.steady_battle(lambda s:True,"real finite deck combat")
+        root=self.steady_battle(lambda s:True,"real finite deck combat")
+        if intro:
+            state=self.deck_state(root)
+            self.partition(state)
+            check(state["turn"]==1 and state["hand"]==5 and state["energy"]==3,
+                  "Confirmed new route did not reach fresh starter battle")
+            self.step("actual new-route CTA reaches fresh finite battle")
+        return root
 
     def modal_game(self):
         root=self.launch_home(restart=True);self.nav("词汇塔")
-        root=self.wait(lambda r:self.exact(r,"开始新路线") is not None,"fresh route")
-        self.tap_exact(root,"开始新路线")
+        root,start=self.reveal(lambda v:v=="开始新路线","fresh actual route start")
+        self.tap_node(start,"start actual starter route")
+        root=self.map_top();baseline=self.route_snapshot(root)
+        check(re.search(r"构筑牌组\s+10\s*张",baseline["deck"]) is not None,
+              "Fresh route is not the actual ten-card starter")
         root,node=self.reveal(lambda v:v=="重新开始路线","route restart entry")
         self.tap_node(node,"actual restart route confirmation")
         root=self.modal_wait("重新开始路线？",["继续当前路线","重新开始"])
         self.inspect("deck-restart",root,"重新开始路线？",["继续当前路线","重新开始"])
         self.modal_close(root,"重新开始路线？","继续当前路线")
         root=self.no_modal()
-        self.reveal(lambda v:"构筑牌组 10 张" in v,"restart cancel preserved starter map")
-        root,node=self.reveal(lambda v:v=="战斗" or (v.startswith("战斗，") and "进入" in v)
-                              or (v.endswith("可前往") and "战斗" in v),"reachable battle")
+        root=self.map_top();after_cancel=self.route_snapshot(root)
+        check(after_cancel==baseline,"Restart Cancel changed real map, reachable node, deck, HP or gold")
+        self.step("restart cancellation preserves actual starter map and deck",route=after_cancel)
+        root,node=self.reveal_battle()
         self.tap_node(node,"enter real battle")
         root=self.steady_battle(lambda s:True,"actual finite hand")
         before=self.deck_state(root)
