@@ -1,23 +1,23 @@
 {
   "ok": true,
-  "versionName": "1.5.59",
-  "versionInt": 10559,
-  "versionCode": 82,
-  "notes": "v1.5.59：词汇塔手牌选择、拖拽出牌、回合与战斗反馈优化，保留原学习数据及完整离线词图。",
+  "versionName": "1.5.60",
+  "versionInt": 10560,
+  "versionCode": 83,
+  "notes": "v1.5.60：词汇塔改为直接出牌、抽牌和洗牌；学习工具和游戏窗口采用纸色界面。保留词图及离线教材。",
   "source": "github-release",
   "apk": null,
   "apkTooBigForPages": true,
-  "apkUrl": "https://api.github.com/repos/bianhongjun38/zhuansheng/releases/assets/950645670",
-  "apkSize": 486674165,
-  "apkName": "zhuansheng-v1.5.59.apk",
-  "apkSha256": "9ce65d750f562186342dce4d3f229146f8f62f43ef8baf8a77bc576c881b6a6c",
-  "sourceCommit": "df410cf33091dba3f75c2be3b11533d5406764b7",
-  "publishedAt": "2026-12-27T06:11:24Z",
+  "apkUrl": "https://api.github.com/repos/bianhongjun38/zhuansheng/releases/assets/951887293",
+  "apkSize": 499081164,
+  "apkName": "zhuansheng-v1.5.60.apk",
+  "apkSha256": "31f6d26196deb8a146b6aed00aea9cffbdce70aef455f6daa549dab457a2eb36",
+  "sourceCommit": "f260e5a5ddc3a41dfe4967e4ec0b4815c0183f8d",
+  "publishedAt": "2026-12-28T04:59:25Z",
   "github": {
-    "release": "https://api.github.com/repos/bianhongjun38/zhuansheng/releases/tags/v1.5.59",
-    "tag": "v1.5.59",
-    "releaseId": 499237044,
-    "assetId": 950645670,
-    "downloadUrl": "https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.59/zhuansheng-v1.5.59.apk"
+    "release": "https://api.github.com/repos/bianhongjun38/zhuansheng/releases/tags/v1.5.60",
+    "tag": "v1.5.60",
+    "releaseId": 499477151,
+    "assetId": 951887293,
+    "downloadUrl": "https://github.com/bianhongjun38/zhuansheng/releases/download/v1.5.60/zhuansheng-v1.5.60.apk"
   }
 }
